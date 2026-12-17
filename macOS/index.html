@@ -1,0 +1,284 @@
+<!doctype html><meta charset=utf-8>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'">
+<style>
+*{box-sizing:border-box}body{--bg:#fafafc;--fg:#1b1b1e;--sub:#858591;--line:#e5e5ea;--hover:#efeff1;--btn:white;margin:0;background:var(--bg);color:var(--fg);font:13px -apple-system;display:flex;flex-direction:column;height:100vh;user-select:none}
+body.dark{--bg:#1c1c1f;--fg:#fafafa;--sub:#aaaab4;--line:#39393e;--hover:#27272b;--btn:#303035}
+header,nav,footer,section,.row{display:flex;align-items:center;gap:9px}
+header{padding:17px 17px 8px}header img{width:32px}strong{font-size:17px}small,.sub{color:var(--sub);font-size:11px}small{display:block;margin-top:6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button,input{background:var(--btn);border:1px solid var(--line);border-radius:7px;color:inherit;font:inherit;padding:6px 10px;cursor:pointer}
+button:hover{background:var(--hover)}.icon-btn,nav button,.opt,.chip{background:none;border:none;color:var(--sub);padding:3px}
+nav{padding:0 17px;gap:18px}nav button{font-size:13px;padding:10px 0;border-radius:0}
+nav .on{color:inherit;font-weight:600}
+main{overflow:auto;flex:1}
+footer{padding:12px 16px;border-top:1px solid var(--line);font-size:12px}
+.primary,.selected{background:var(--fg)!important;color:var(--bg);font-weight:600}
+article{padding:12px 17px 13px 32px;border-bottom:1px solid var(--line)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}
+article .dot{margin-left:-14px}article b{font-size:14px}
+section{margin-top:12px;gap:18px;font-size:12px}
+.track{height:5px;background:var(--line);border-radius:4px;margin:6px 0;position:relative}
+.track div{height:100%;border-radius:3px}
+.empty{text-align:center;margin:95px 36px;line-height:1.7}
+.box{padding:15px 17px;border-bottom:1px solid var(--line)}
+.box .row{margin:8px 0}.opt{font-size:11px;padding:4px 7px}.opt.on{background:var(--btn);box-shadow:0 0 0 1px var(--line);color:inherit}
+.settings .row{padding:10px 0;gap:3px;margin:0;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;gap:4px;margin-top:10px}
+.grid button{border:none;background:transparent;font-size:12px}
+#overlay:empty{display:none}#overlay{position:absolute;inset:0;background:#0004;display:grid;place-items:center}
+.dialog{background:var(--bg);padding:18px;border-radius:12px;max-width:390px}
+input{width:100%;margin:10px 0}
+</style><link rel=stylesheet href="glass.css"><script src="strings.js"></script>
+<header></header><nav></nav><main></main><footer></footer><div id=overlay></div>
+<script>
+const q=s=>document.querySelector(s),post=(a,b='',c='')=>window.webkit.messageHandlers.dock.postMessage([a,String(b),String(c)])
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const locales=['zh-CN','zh-TW','en-US','ja-JP','ko-KR']
+let data,p,t,loc='zh-CN',tab=0,pin=false,week=0,days=null,buckets=null,filterId="",month=0,chosen='',minutes=0
+const colors=['#22c55e','#0883ff','#a855f7','#ef9145','#0ab7af']
+const dot=(i,ring=false)=>`<i class="dot${ring?' ring':''}" style="${ring?'color':'background'}:${colors[i%5]}"></i>`
+const btn=(label,action,cls='',attr='')=>`<button class="${cls}" ${attr} onclick="${action}">${label}</button>`
+const glyph=(path,size=14,stroke=false)=>stroke
+ ?'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>'
+ :'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="currentColor"><path d="'+path+'"/></svg>'
+const refreshSvg=s=>glyph('M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',s)
+const pinSvg=glyph('M16 3v2h-1v5l2 2v2h-4v6l-1 1-1-1v-6H7v-2l2-2V5H8V3h8z',14)
+const moonSvg=glyph('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',14,true)
+const sunSvg=glyph('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>',14,true)
+const closeSvg=glyph('M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 0 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z',14)
+const moreSvg=glyph('M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',14)
+const chevL=glyph('<polyline points="15 18 9 12 15 6"/>',13,true)
+const chevR=glyph('<polyline points="9 18 15 12 9 6"/>',13,true)
+const github=glyph('M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.2 11.4.6.1.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.4-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.42-1.31.76-1.61-2.66-.31-5.46-1.34-5.46-5.94 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.48 5.93.43.37.81 1.1.81 2.22v3.31c0 .32.22.69.83.58A12 12 0 0 0 12 0',14)
+const icon=(l,a,tip='',cls='')=>btn(l,a,'icon-btn '+cls,tip?`title="${esc(tip)}" aria-label="${esc(tip)}"`:'')
+const nameOf=r=>esc(r.alias||r.email.split('@')[0])
+const fmt=(s,...args)=>args.reduce((v,a,i)=>v.replaceAll('{'+i+'}',()=>a),s)
+const now=()=>Date.now()/1000
+function duration(h){return h>=24?Math.floor(h/24)+'d '+Math.floor(h%24)+'h':h>=1?Math.floor(h)+'h '+Math.floor(h*60%60)+'m':Math.max(1,Math.ceil(h*60))+'m'}
+function stat(r,w){
+ let limit=r.limits||{},a=[limit.primary_window,limit.secondary_window].find(v=>v?.limit_window_seconds===(w?604800:18000))
+ if(!a)return null
+ let left=Math.max(0,100-a.used_percent),h=(a.reset_at-now())/3600,span=w?168:5
+ let speed=a.used_percent/Math.max(.01,span-h),run=speed?left/speed:Infinity
+ let spd=(w?speed*24:speed),spdStr=(spd>=0.05?Math.round(spd*10)/10:0)+(w?'%/d':'%/h')
+ let exhaust=left<=0||run<h,thresh=p?.threshold??15
+ let color=(left<=0||left<=thresh||(exhaust&&run<h*0.4&&left<=30))?'#ef2929':(left<=40||exhaust)?'#ed9200':'#16b84c'
+ return {left,h,span,run,exhaust,date:new Date(a.reset_at*1000),color,text:h<=0?t.reset_soon:left<=0?fmt(t.gantt_wait,duration(h)):fmt(!exhaust?t.gantt_ok:t.gantt_exhaust,spdStr,duration(run))}
+}
+function summaryText(r){
+ let p0=stat(r,0),p1=stat(r,1),parts=[]
+ if(p0)parts.push('5h '+p0.left+'%')
+ if(p1)parts.push(t.win_7d+' '+p1.left+'%')
+ return parts.join(' · ')
+}
+function quota(r,w){
+ let a=stat(r,w),n=a?(p.used?100-a.left:a.left):0
+ let meta=a?(a.h>0?fmt(t.reset_at_fmt,duration(a.h),a.date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false}))+' · ':'')+a.text:t.gantt_nodata
+ return `<div class=grow>${w?t.win_7d:t.win_5h} ${p.used?t.lbl_used:t.lbl_remaining}<b style="float:right;color:${a?.color||'inherit'}">${a?n+'%':'—'}</b><div class=track><div style="width:${n}%;background:${a?.color||'transparent'}"></div></div><small title="${esc(meta)}">${meta}</small></div>`
+}
+function accounts(){
+ if(!data.rows.length)return `<div class=empty><b>${t.empty_title}</b><p class=sub>${t.empty_desc}</p></div>`
+ let score=r=>Math.min(stat(r,0)?.left??0,stat(r,1)?.left??0)
+ let active=data.rows.find(r=>r.id===data.active),best=data.rows.filter(r=>!r.error).sort((a,b)=>score(b)-score(a))[0]
+ let tip=active&&best&&active.limits&&score(active)<=p.threshold&&score(best)>score(active)?'<div class="row rec-bar"><span class=grow style="color:#ed9200">'+fmt(t.rec_low,nameOf(best),score(best)+'%')+'</span>'+btn(t.rec_switch,"askSwitch(data.rows["+data.rows.indexOf(best)+"].id)",'rec-link')+'</div>':''
+ return tip+data.rows.map((r,i)=>{
+  let active=r.id===data.active,limited=stat(r,0)?.left===0||stat(r,1)?.left===0,isBusy=data.busy.includes(r.id)
+  return `<article class="${active?'active':''}"><div class=row>${dot(i)}<b class=grow>${nameOf(r)} <span class=sub>${esc(r.plan?.toUpperCase())} ${data.rows.filter(x=>x.email===r.email).length>1?esc(r.workspace):''}</span>${limited?` <span style="color:#e44949;font-size:11px;font-weight:500">${t.rate_limited}</span>`:''}</b>${active?'<span style="color:#16ad48;font-size:12px;font-weight:500">'+t.badge_active+'</span>':btn(t.btn_switch,"askSwitch(data.rows["+i+"].id)",'switch-btn')}${icon(refreshSvg(13),"post('refresh',data.rows["+i+"].id)",t.tip_refresh_one,'mini'+(isBusy?' spinning':''))}${icon(moreSvg,'menu('+i+')',t.tip_more,'mini')}</div><small>${esc(r.email)} · ${esc(r.error)||(r.time?duration((now()-r.time)/3600):t.fetching_quota)}</small><section>${quota(r,0)}${quota(r,1)}</section></article>`
+ }).join('')
+}
+function modal(content){q('#overlay').innerHTML=content?'<div class=dialog>'+content+'</div>':''}
+function dlgHead(title){return `<div class=dialog-head><b>${title}</b>${icon(closeSvg,'modal()','','mini')}</div>`}
+function askSwitch(id){
+ const r=data.rows.find(r=>r.id===id)
+ const hint=data.running?(p.restart?['将退出并重新打开 Codex，请先保存正在进行的工作。','將退出並重新開啟 Codex，請先儲存工作。','Save your work. Codex will restart.','Codex を再起動します。作業を保存してください。','작업을 저장하세요. Codex가 재시작됩니다.']:['切换后需手动重启 Codex。','切換後需手動重啟 Codex。','Restart Codex manually after switching.','切替後に Codex を再起動してください。','전환 후 Codex를 다시 시작하세요.'])[strings.indexOf(t)]:''
+ modal(dlgHead(nameOf(r))+'<div class=sub>'+esc(r.email)+'</div>'+(hint?'<p>'+hint+'</p>':'')+'<div class=actions>'+btn(t.btn_switch,"post('switch','"+id+"');modal('…')",'primary')+'</div>')
+}
+function menu(i){
+ let r=data.rows[i]
+ modal(dlgHead(nameOf(r))+'<div class=sub>'+esc(r.email)+'</div>'+`<input maxlength=60 value="${esc(r.alias)}"><div class=row>`+btn(t.menu_rename,"post('rename',data.rows["+i+"].id,q('input').value);modal()")+btn(t.menu_relogin,"modal();post('login')")+btn(t.menu_delete,"confirmDelete("+i+")")+'</div>')
+}
+function confirmDelete(i){modal(dlgHead(t.menu_delete)+'<p>'+esc(data.rows[i].email)+'</p><div class=actions>'+btn(t.menu_delete,"post('delete',data.rows["+i+"].id);modal()",'primary')+'</div>')}
+q('#overlay').onclick=e=>{if(e.target===q('#overlay'))modal()}
+function set(k,v){if(k==="alerts"&&v)post("notify");p[k]=v;post('prefs',JSON.stringify(p));draw()}
+function toggle(label,on,action){
+ return '<div class=row><div class=grow>'+label+'</div>'+btn('',action,'toggle'+(on?' checked':'')).replace('<button','<button role="switch" aria-checked="'+on+'" aria-label="'+esc(label)+'"')+'</div>'
+}
+function options(k,label,values,labels){
+ if(typeof values[0]==='boolean'&&k!=='used')return toggle(label,p[k],"set('"+k+"',"+!p[k]+")")
+ return '<div class=row><div class=grow>'+label+'</div>'+values.map((v,i)=>btn(labels[i],"set('"+k+"',"+v+")",'opt '+(p[k]===v?'on':''))).join('')+'</div>'
+}
+function settings(){
+ return '<div class="box settings"><small>'+t.sec_appearance+'</small>'+options('lang',t.lbl_language,[-1,0,1,2,3,4],['Auto','简中','繁中','EN','日本語','한국어'])+options('theme',t.lbl_theme,[0,1,2],[t.theme_auto,t.theme_light,t.theme_dark])+options('used',t.lbl_quota_disp,[false,true],[t.disp_rem,t.disp_used])+'<small>'+t.sec_sync+'</small>'+options('interval',t.lbl_autorefresh,[0,1,3,5,10],[t.ref_off,'1m','3m','5m','10m'])+'<div class=row><div class=grow>'+t.lbl_hotkey+'</div>'+btn(esc(data.shortcut||"⌥⇧C"),"post('record');this.textContent=t.hotkey_press")+'</div>'+options('restart',t.lbl_restart_desktop,[false,true],['○','●'])+options('autosave',t.lbl_autosave,[false,true],['○','●'])
+ +toggle(t.lbl_startup.replace('Windows','macOS'),data.startup,"post('startup',"+(+!data.startup)+")")
+ +'<small>'+t.sec_notify+'</small>'
+ +options('alerts',t.lbl_notify_on,[false,true])
+ +options('threshold',t.lbl_low_thresh,[10,15,20,30],['10%','15%','20%','30%'])
+ +options('recover',t.lbl_notify_rec,[false,true])
+ +'<div class=row><div class=grow>'+t.lbl_test_notify+'</div>'+btn(t.btn_send_test,"post('notify','CodexDock')")+'</div>'
+ +'<small>'+t.sec_about+'</small><div class=row><div class=grow><b>CodexDock · macOS 1.0.2</b><small>github.com/youer1016/CodexDock</small></div>'+btn('Releases ↗',"post('repo')")+btn(github,"post('github')")+'</div>'
+ +'<small>'+t.sec_storage+'</small><div class=row>'+btn(t.btn_open_dir,"post('folder')")+btn(t.btn_quit,"post('quit')")+'</div></div>'
+}
+function key(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function polar(cx,cy,r,hr){let a=(hr/24*360-90)*Math.PI/180;return [+(cx+r*Math.cos(a)).toFixed(1),+(cy+r*Math.sin(a)).toFixed(1)]}
+function arcSvg(cx,cy,r,h1,h2,col){
+ let d=(h2-h1+24)%24
+ if(d<0.05)return ''
+ if(d>=23.95)return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${col}" stroke-width="4" stroke-opacity=".28"/>`
+ let [x1,y1]=polar(cx,cy,r,h1),[x2,y2]=polar(cx,cy,r,h2)
+ return `<path d="M${x1} ${y1} A${r} ${r} 0 ${d>12?1:0} 1 ${x2} ${y2}" fill="none" stroke="${col}" stroke-width="4" stroke-linecap="round" stroke-opacity=".28"/>`
+}
+function clockSvg(events,today){
+ const cx=72,cy=72,tk=key(today),target=chosen||tk,isToday=target===tk,nowMs=today.getTime()
+ const nowHr=today.getHours()+today.getMinutes()/60
+ let list=isToday
+  ?events.filter(e=>e.date.getTime()>=nowMs&&e.date.getTime()<=nowMs+86400000).sort((a,b)=>a.date-b.date)
+  :events.filter(e=>key(e.date)===target).sort((a,b)=>a.date-b.date)
+ let ticks='',arcs='',marks='',hand=''
+ for(let h=0;h<24;h++){
+  let major=h%6===0,[x1,y1]=polar(cx,cy,major?51:52.5,h),[x2,y2]=polar(cx,cy,55,h)
+  ticks+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--sub)" stroke-opacity="${major?.65:.25}" stroke-width="${major?1.4:.9}"/>`
+ }
+ if(isToday){
+  let [hx,hy]=polar(cx,cy,47,nowHr)
+  hand=`<line x1="${cx}" y1="${cy}" x2="${hx}" y2="${hy}" stroke="var(--fg)" stroke-width="1.6" stroke-linecap="round"/>`
+ }
+ list.slice(0,6).forEach((e,idx)=>{
+  let eh=e.date.getHours()+e.date.getMinutes()/60,r=46-(idx%3)*6,col=colors[e.i%5]
+  let [mx,my]=polar(cx,cy,r,eh),tip=`${nameOf(data.rows[e.i])} · ${e.date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})}`
+  if(isToday)arcs+=arcSvg(cx,cy,r,nowHr,eh,col)
+  else marks+=`<line x1="${cx}" y1="${cy}" x2="${mx}" y2="${my}" stroke="${col}" stroke-opacity=".28" stroke-width="1.4"/>`
+  marks+=e.w===0
+   ?`<circle cx="${mx}" cy="${my}" r="3.4" fill="var(--bg)" stroke="${col}" stroke-width="1.9"><title>${tip}</title></circle>`
+   :`<circle cx="${mx}" cy="${my}" r="3.6" fill="${col}"><title>${tip}</title></circle>`
+ })
+ let lblTop=isToday?t.day_today.trim():target.slice(5)
+ let lblMain=list.length?(isToday?duration((list[0].date-nowMs)/3600000):list[0].date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})):today.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})
+ return `<svg class=clock-svg viewBox="0 0 144 144">
+  <circle cx="${cx}" cy="${cy}" r="55" fill="none" stroke="var(--line)" stroke-width="1"/>
+  ${ticks}${arcs}${hand}${marks}
+  <circle cx="${cx}" cy="${cy}" r="22" fill="var(--bg)" fill-opacity=".92" stroke="var(--line)" stroke-width=".8"/>
+  <text x="${cx}" y="11" text-anchor="middle" font-size="8.5" fill="var(--sub)">00</text>
+  <text x="135" y="${cy+3}" text-anchor="middle" font-size="8.5" fill="var(--sub)">06</text>
+  <text x="${cx}" y="139" text-anchor="middle" font-size="8.5" fill="var(--sub)">12</text>
+  <text x="9" y="${cy+3}" text-anchor="middle" font-size="8.5" fill="var(--sub)">18</text>
+  <text x="${cx}" y="${cy-3}" text-anchor="middle" font-size="8.5" fill="var(--sub)">${lblTop}</text>
+  <text x="${cx}" y="${cy+10}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--fg)">${lblMain}</text>
+ </svg>`
+}
+function dayRing(dayEvents){
+ let ids=[...new Set(dayEvents.map(e=>e.i))]
+ if(!ids.length)return ''
+ const r=11,C=2*Math.PI*r
+ if(ids.length===1)return `<svg class=cal-ring viewBox="0 0 26 26"><circle cx="13" cy="13" r="${r}" fill="none" stroke="${colors[ids[0]%5]}" stroke-width="2"/></svg>`
+ let seg=C/ids.length,dash=Math.max(2,seg-2)
+ return `<svg class=cal-ring viewBox="0 0 26 26">`+ids.map((id,idx)=>`<circle cx="13" cy="13" r="${r}" fill="none" stroke="${colors[id%5]}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${dash.toFixed(2)} ${(C-dash).toFixed(2)}" transform="rotate(${(-90+idx*(360/ids.length)).toFixed(1)} 13 13)"/>`).join('')+`</svg>`
+}
+function insights(){
+ if(filterId&&!data.rows.some(r=>r.id===filterId))filterId=''
+ days=buckets===null?null:{}
+ for(let [anchor,counts] of Object.entries(buckets||{})){
+  let best=301,owner=''
+  if(+anchor)for(let r of data.rows){
+   let diff=Math.abs((r.limits?.secondary_window?.reset_at%604800)-anchor)
+   diff=Math.min(diff,604800-diff)
+   if(diff<best){owner=r.id;best=diff}
+  }
+  if(!filterId||filterId===owner)for(let [d,n] of Object.entries(counts))days[d]=(days[d]||0)+n
+ }
+ let events=[],today=new Date(),start=new Date(today.getFullYear(),today.getMonth()+month,1)
+ let html='<div class=filter-strip>'+btn(t.all_accounts,'filterId=String();draw()',filterId?'chip':'chip on')+data.rows.map((r,i)=>btn(dot(i)+nameOf(r),'filterId=data.rows['+i+'].id;draw()',filterId===r.id?'chip on':'chip')).join('')+'</div><div class=box><div class=row><b class=grow>'+t.gantt_title+'</b>'+[t.gantt_5h,t.gantt_7d].map((l,i)=>btn(l,'week='+i+';draw()','seg-btn'+(week===i?' on':''))).join('')+'</div>'
+ let ticks=week?[[t.gantt_now,0],['2d',200/7],['4d',400/7],['6d',600/7],['7d',100]]:[[t.gantt_now,0],['1h',20],['2h',40],['3h',60],['4h',80],['5h',100]]
+ html+=`<div class="gantt-row" style="margin-top:6px"><div></div><div class=gantt-axis>${ticks.map(([l,pct])=>`<span style="left:${pct}%">${l}</span>`).join('')}</div><span class=sub style="text-align:right;font-size:10px">${t.gantt_col_hdr}</span></div>`
+ data.rows.forEach((r,i)=>{
+  if(filterId&&filterId!==r.id)return
+  for(let w of [0,1]){
+   let a=stat(r,w)
+   if(a?.h>0)events.push({date:a.date,i,w})
+  }
+  let a=stat(r,week)
+  let resetPct=a?Math.min(100,Math.max(2,a.h/a.span*100)):0
+  let runPct=a?Math.min(resetPct,Math.max(0,(a.run/a.span)*100)):0
+  let barColor=a?(a.exhaust?a.color:colors[i%5]):'transparent'
+  let statColor=a?a.color:'var(--sub)'
+  let tickLeft=resetPct>=99?'calc(100% - 2px)':`calc(${resetPct}% - 1px)`
+  html+=`<div class=gantt-row><div class=gantt-name>${dot(i)}<span>${nameOf(r)}</span></div><div class=gantt-track>${ticks.slice(1).map(([,pct])=>`<div class=gantt-gridline style="left:${pct}%"></div>`).join('')}${a&&a.h>0?`<div class=gantt-span style="width:${resetPct}%"></div>${runPct>=1?`<div class=gantt-bar style="width:${runPct}%;background:${barColor}"></div>`:''}<div class=gantt-tick style="left:${tickLeft}"></div>`:''}</div><span class=gantt-stat style="color:${statColor}">${a?.text||t.gantt_nodata}</span></div>`
+ })
+ html+='<small>'+t.gantt_legend+'</small></div><div class=box><b>'+t.heat_title+'</b>'
+ if(days===null)html+=' …'
+ else{
+  let values=Array.from({length:84},(_,i)=>{let d=new Date();d.setDate(d.getDate()-83+i);return [key(d),days[key(d)]||0]})
+  let max=Math.max(1,...values.map(v=>v[1])),short=n=>Intl.NumberFormat(loc,{notation:'compact'}).format(n)
+  let activeDays=values.filter(v=>v[1]).length
+  let wd=t.cal_weekdays.split(','),dayLabels=['',wd[1],'',wd[3],'',wd[5],'']
+  html+='<div class=kpi-row>'+[t.kpi_today,t.kpi_7d,t.kpi_active].map((s,i)=>'<div class=kpi-cell><small>'+s+'</small><b>'+[short(values[83][1]),short(values.slice(-7).reduce((a,v)=>a+v[1],0)),fmt(t.kpi_days_val,activeDays)][i]+'</b></div>').join('')+'</div><div class=heat-wrap><div class=heat-days>'+dayLabels.map(l=>`<span>${l}</span>`).join('')+'</div><div class=heat>'+values.map(([d,n],idx)=>`<div title="${d} · ${n}" style="background:${n?'rgba(34,190,84,'+(.2+.8*Math.sqrt(n/max))+')':'var(--line)'}${idx===83?';outline:1px solid var(--fg);outline-offset:-1px':''}"></div>`).join('')+'</div></div><div class=heat-foot><span class=grow>'+t.heat_src+' · '+(filterId?nameOf(data.rows.find(r=>r.id===filterId)):t.all_accounts)+'</span><span class=heat-legend>'+t.heat_less+[0,.25,.5,.75,1].map(lv=>`<i style="background:${lv?'rgba(34,190,84,'+(.2+.8*lv)+')':'var(--line)'}"></i>`).join('')+t.heat_more+'</span></div>'
+ }
+ let monthLabel=start.toLocaleDateString(loc,{month:'short',year:'numeric'})
+ html+='</div><div class=box><div class=row><b class=grow>'+fmt(t.cal_title,monthLabel)+'</b>'+btn(chevL,'month--;chosen=String();draw()','cal-nav arrow')+btn(t.cal_today,'month=0;chosen=String();draw()','cal-nav')+btn(chevR,'month++;chosen=String();draw()','cal-nav arrow')+'</div><div class=cal-split><div class=clock-box>'+clockSvg(events,today)+'</div><div class=grid>'+t.cal_weekdays.split(',').map(d=>'<span class=sub>'+d+'</span>').join('')+'<div></div>'.repeat(start.getDay())
+ for(let d=new Date(start);d.getMonth()===start.getMonth();d.setDate(d.getDate()+1)){
+  let k=key(d),dayEvs=events.filter(e=>key(e.date)===k)
+  html+=btn(`${dayRing(dayEvs)}<span class=cal-num>${d.getDate()}</span>`,"chosen=chosen==='"+k+"'?'':'"+k+"';draw()",'cal-day'+(k===(chosen||key(today))?' selected':''))
+ }
+ let list=events.sort((a,b)=>a.date-b.date).filter(e=>!chosen||key(e.date)===chosen)
+ return html+'</div></div><small>'+(chosen?fmt(t.cal_day_list,chosen):t.cal_all_list)+'</small>'+(list.length?list.map(e=>'<div class=row>'+dot(e.i,e.w===0)+'<div class=grow>'+nameOf(data.rows[e.i])+' · '+(e.w?t.cal_weekly:t.cal_5h)+'</div>'+e.date.toLocaleString(loc,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+'</div>').join(''):'<small>'+t.cal_empty+'</small>')+'</div>'
+}
+function refresh(){data.rows.forEach(r=>post('refresh',r.id))}
+function tick(){if(p.interval&&++minutes>=p.interval){minutes=0;refresh()}draw()}
+function go(n){tab=n;q('main').scrollTop=0;if(n===1&&buckets===null)post('heat');draw();q('main').classList.remove('enter');void q('main').offsetHeight;q('main').classList.add('enter')}
+function render(d){
+ if(p?.alerts)for(let r of d.rows){
+  let prev=data.rows.find(x=>x.id===r.id)
+  if(!prev)continue
+  if(r.error?.includes('401')&&!prev.error)post('notify',r.email+' · '+t.expired_default)
+  for(let w of [0,1]){
+   let a=stat(r,w),old=stat(prev,w)
+   if(!a||!old)continue
+   let low=(a.left<=p.threshold&&old.left>p.threshold)||(a.left===0&&old.left>0)
+   let back=p.recover&&old.left<=p.threshold&&a.left>p.threshold
+   if(low||back)post('notify',(r.alias||r.email)+' · '+(w?t.win_7d:t.win_5h)+' '+t.lbl_remaining+' '+a.left+'%')
+  }
+ }
+ data=d;p={lang:-1,theme:0,used:false,interval:3,autosave:false,restart:true,alerts:false,recover:true,threshold:15,...d.prefs}
+ draw()
+ if(q(".dialog")?.textContent==="…"&&!d.switching)modal();if(d.msg)modal(dlgHead('CodexDock')+'<p>'+esc(d.msg)+'</p><div class=actions>'+btn('OK','modal()','primary')+'</div>')
+}
+function fit(){
+ let m=q('main'),maxH=screen.availHeight-14
+ m.style.flex='none'
+ m.style.height='auto'
+ m.classList.toggle('insights',tab===1)
+ m.classList.remove('compact')
+ const measure=()=>['header','nav','main','footer'].reduce((n,k)=>n+q(k).offsetHeight,0)
+ let h=measure()
+ if(h>maxH){m.classList.add('compact');h=measure()}
+ m.style.overflowY=h>maxH?'auto':'hidden'
+ m.style.flex='';m.style.height=''
+ post('height',h+2)
+}
+function draw(){
+ if(!data)return
+ let lang=navigator.language
+ let idx=p.lang<0?(/^zh/i.test(lang)?(/TW|HK|Hant/i.test(lang)?1:0):lang.startsWith('ja')?3:lang.startsWith('ko')?4:2):p.lang
+ t=strings[idx];loc=locales[idx]||'en-US'
+ let dark=p.theme===2||(!p.theme&&matchMedia('(prefers-color-scheme:dark)').matches)
+ document.body.className=dark?'dark':''
+ let a=data.rows.find(r=>r.id===data.active),sum=a?summaryText(a):''
+ let sub=a?(sum?fmt(t.hdr_sub_active,data.rows.length,nameOf(a),sum):fmt(t.hdr_sub_active_plain,data.rows.length,nameOf(a))):fmt(t.hdr_sub_empty,data.rows.length)
+ q('header').innerHTML='<img src="icon.png"><div class=grow><strong>CodexDock</strong><small>'+sub+'</small></div>'
+  +icon(refreshSvg(14),'refresh()',t.tip_refresh_all,data.busy.length?'spinning':'')
+  +icon(pinSvg,"pin=!pin;post('pin',+pin);draw()",pin?t.tip_unpin:t.tip_pin,pin?'on':'')
+  +icon(dark?sunSvg:moonSvg,"set('theme',"+(dark?1:2)+")",dark?t.tip_theme_light:t.tip_theme_dark)
+  +icon(closeSvg,"post('hide')",t.tip_hide)
+ q('nav').innerHTML=[t.tab_accounts,t.tab_viz,t.tab_settings].map((l,i)=>btn(l,'go('+i+')',tab===i?'on':'')).join('')+'<div class=grow></div>'+btn(`<i class=status-dot style="background:${data.running?'#22c55e':'var(--sub)'}"></i>`+(data.running?t.codex_running:t.codex_open),"post('open')",'sub')
+ q('main').innerHTML=(tab===0&&data.login?'<div class=box><input placeholder="http://localhost:1455/auth/callback?...">'+btn('OK',"post('callback',q('main input').value)")+icon(closeSvg,"post('cancel')",'','mini')+'</div>':'')+[accounts,insights,settings][tab]()
+ q('footer').style.display=tab?'none':'flex'
+ q('footer').innerHTML=btn(t.btn_save_cur,"post('save')")+btn(t.btn_import,"post('import')")+'<div class=grow></div>'+btn(t.btn_add,"post('login')",'primary')
+ fit()
+}
+document.onkeydown=e=>{
+ if(e.key==='Escape'){if(q('#overlay').innerHTML)modal();else if(tab)go(0);else post('hide')}
+ if(e.key==='F5'||((e.metaKey||e.ctrlKey)&&e.key==='r')){e.preventDefault();refresh()}
+ if(e.metaKey||e.ctrlKey){if(['1','2','3'].includes(e.key))go(+e.key-1);if(e.key==='Tab')go((tab+1)%3)}
+}
+matchMedia('(prefers-color-scheme:dark)').onchange=draw
+post('ready')
+</script>
