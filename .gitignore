@@ -1,0 +1,19 @@
+# Compiled binaries (comment out *.exe if you want to commit CodexDock.exe directly)
+*.exe
+*.pdb
+*.obj
+*.tmp
+*.mp4
+
+# Local user caches & state
+state.json
+telemetry_cache.json
+last_error.txt
+*.vault
+
+# OS / Editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vs/
+.vscode/
