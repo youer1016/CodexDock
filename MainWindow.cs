@@ -1759,7 +1759,7 @@ namespace CodexDock {
             // Square 13-col x 7-row heatmap
             var baseAccent = selectedItem != null ? selectedItem.AccentColor : ((SolidColorBrush)palette.Green).Color;
             var gridWrap = new Grid { HorizontalAlignment = HorizontalAlignment.Center };
-            gridWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            gridWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
             gridWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var dayLabels = new StackPanel { Margin = new Thickness(0, 1, 4, 0) };
@@ -1959,7 +1959,17 @@ namespace CodexDock {
                 title.Text = L10n.F("cal_title", monthStr);
 
                 var inner = new StackPanel();
-                var calGrid = new Grid();
+                var splitGrid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(142) });
+                splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var clockEl = BuildResetClockCanvas(events, DateTime.Now, selectedCalendarDate);
+                clockEl.VerticalAlignment = VerticalAlignment.Center;
+                clockEl.HorizontalAlignment = HorizontalAlignment.Center;
+                Grid.SetColumn(clockEl, 0);
+                splitGrid.Children.Add(clockEl);
+
+                var calGrid = new Grid { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 for (var c = 0; c < 7; c++) calGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 var wdHeaders = L10n.T("cal_weekdays").Split(',');
                 calGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1967,10 +1977,10 @@ namespace CodexDock {
                     var h = new TextBlock {
                         Text = wdHeaders[c],
                         FontFamily = SansFont,
-                        FontSize = 10,
+                        FontSize = 9.5,
                         Foreground = palette.TextMuted,
                         HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(0, 0, 0, 4)
+                        Margin = new Thickness(0, 0, 0, 3)
                     };
                     Grid.SetRow(h, 0);
                     Grid.SetColumn(h, c);
@@ -1984,6 +1994,7 @@ namespace CodexDock {
                 for (var r = 0; r < totalRows; r++) calGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
 
                 var todayDate = DateTime.Now.Date;
+                var activeSelDate = selectedCalendarDate ?? todayDate;
                 for (var day = 1; day <= daysInMonth; day++) {
                     var d = new DateTime(firstOfMonth.Year, firstOfMonth.Month, day);
                     var idx = firstDow + day - 1;
@@ -1991,44 +2002,39 @@ namespace CodexDock {
                     var c = idx % 7;
 
                     var dayEvents = events.Where(ev => ev.LocalTime.Date == d).ToList();
-                    var isToday = d == todayDate;
-                    var isSel = selectedCalendarDate.HasValue && selectedCalendarDate.Value == d;
+                    var isSel = d == activeSelDate;
 
-                    var cellContent = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                    var numBorder = new Border {
-                        Width = 20,
-                        Height = 20,
-                        CornerRadius = new CornerRadius(5),
-                        Background = isToday ? palette.Accent : (isSel ? palette.AccentSoft : Brushes.Transparent),
+                    var cellHost = new Grid { Width = 26, Height = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    if (dayEvents.Count > 0) {
+                        var ring = BuildCalendarDayRing(dayEvents);
+                        cellHost.Children.Add(ring);
+                    }
+
+                    var numCircle = new Border {
+                        Width = 18,
+                        Height = 18,
+                        CornerRadius = new CornerRadius(9),
+                        Background = isSel ? palette.TextPrimary : Brushes.Transparent,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
                         Child = new TextBlock {
                             Text = day.ToString(CultureInfo.InvariantCulture),
                             FontFamily = SansFont,
-                            FontSize = 11,
-                            FontWeight = (isToday || dayEvents.Count > 0) ? FontWeights.SemiBold : FontWeights.Normal,
-                            Foreground = isToday ? (palette.IsDark ? ThemePalette.BrushOf("#18181B") : Brushes.White) : palette.TextPrimary,
+                            FontSize = 10.5,
+                            FontWeight = (isSel || dayEvents.Count > 0) ? FontWeights.SemiBold : FontWeights.Normal,
+                            Foreground = isSel ? (palette.IsDark ? ThemePalette.BrushOf("#18181B") : Brushes.White) : palette.TextPrimary,
                             HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center
                         }
                     };
-                    cellContent.Children.Add(numBorder);
-
-                    var dotsPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), Height = 6 };
-                    foreach (var ev in dayEvents.Take(4)) {
-                        dotsPanel.Children.Add(new Ellipse {
-                            Width = ev.IsWeekly ? 5.5 : 4.5,
-                            Height = ev.IsWeekly ? 5.5 : 4.5,
-                            Fill = ev.IsWeekly ? (Brush)new SolidColorBrush(ev.Item.AccentColor) : Brushes.Transparent,
-                            Stroke = new SolidColorBrush(ev.Item.AccentColor),
-                            StrokeThickness = ev.IsWeekly ? 0 : 1.3,
-                            Margin = new Thickness(1, 0, 1, 0)
-                        });
-                    }
-                    cellContent.Children.Add(dotsPanel);
+                    cellHost.Children.Add(numCircle);
 
                     var tipLines = dayEvents.Select(ev => ShortAccountLabel(ev.Item) + " · " + ev.KindLabel + " " + ev.LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture)).ToArray();
                     var dayBtn = new Button {
-                        Content = cellContent,
-                        Background = isSel && !isToday ? palette.SubtleSurface : Brushes.Transparent,
+                        Content = cellHost,
+                        Width = 28,
+                        Height = 28,
+                        Background = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
                         Padding = new Thickness(0),
                         Cursor = Cursors.Hand,
@@ -2037,7 +2043,7 @@ namespace CodexDock {
                     };
                     var tpl = new ControlTemplate(typeof(Button));
                     var bd = new FrameworkElementFactory(typeof(Border), "bd");
-                    bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+                    bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
                     bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
                     var cp = new FrameworkElementFactory(typeof(ContentPresenter));
                     cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
@@ -2058,7 +2064,9 @@ namespace CodexDock {
                     Grid.SetColumn(dayBtn, c);
                     calGrid.Children.Add(dayBtn);
                 }
-                inner.Children.Add(calGrid);
+                Grid.SetColumn(calGrid, 1);
+                splitGrid.Children.Add(calGrid);
+                inner.Children.Add(splitGrid);
 
                 // Reset timeline list
                 var shownEvents = selectedCalendarDate.HasValue
@@ -2133,6 +2141,232 @@ namespace CodexDock {
 
             updateCalendarView(0);
             return stack;
+        }
+
+        // 24-hour reset clock canvas synchronized with macOS clock-calendar view
+        private Canvas BuildResetClockCanvas(List<ResetEventItem> events, DateTime nowLocal, DateTime? selectedDate) {
+            var canvas = new Canvas { Width = 140, Height = 140 };
+            const double cx = 70.0;
+            const double cy = 70.0;
+            const double outerR = 54.0;
+
+            var target = (selectedDate ?? nowLocal.Date).Date;
+            var isToday = target == nowLocal.Date;
+            var nowHr = nowLocal.Hour + nowLocal.Minute / 60.0;
+
+            var shown = isToday
+                ? events.Where(ev => ev.LocalTime >= nowLocal && ev.LocalTime <= nowLocal.AddHours(24)).OrderBy(ev => ev.LocalTime).ToList()
+                : events.Where(ev => ev.LocalTime.Date == target).OrderBy(ev => ev.LocalTime).ToList();
+
+            // Outer clock dial circle
+            var dial = new Ellipse {
+                Width = outerR * 2,
+                Height = outerR * 2,
+                Stroke = palette.Divider,
+                StrokeThickness = 1.0
+            };
+            Canvas.SetLeft(dial, cx - outerR);
+            Canvas.SetTop(dial, cy - outerR);
+            canvas.Children.Add(dial);
+
+            // 24 hourly tick lines
+            for (var h = 0; h < 24; h++) {
+                var major = (h % 6) == 0;
+                var r0 = major ? 49.5 : 51.5;
+                var p0 = ClockPoint(cx, cy, r0, h);
+                var p1 = ClockPoint(cx, cy, outerR, h);
+                canvas.Children.Add(new Line {
+                    X1 = p0.X, Y1 = p0.Y, X2 = p1.X, Y2 = p1.Y,
+                    Stroke = palette.TextMuted,
+                    Opacity = major ? 0.70 : 0.28,
+                    StrokeThickness = major ? 1.3 : 0.85
+                });
+            }
+
+            // Cardinal hour labels: 00 (top), 06 (right), 12 (bottom), 18 (left)
+            AddClockNumeral(canvas, "00", cx - 7, 1.5);
+            AddClockNumeral(canvas, "06", 126.5, cy - 6.5);
+            AddClockNumeral(canvas, "12", cx - 7, 126.5);
+            AddClockNumeral(canvas, "18", 1.5, cy - 6.5);
+
+            // Orbit arcs / spokes & event dots (up to 6 upcoming events)
+            for (var i = 0; i < shown.Count && i < 6; i++) {
+                var ev = shown[i];
+                var eh = ev.LocalTime.Hour + ev.LocalTime.Minute / 60.0;
+                var r = 45.0 - (i % 3) * 6.0;
+                var col = ev.Item.AccentColor;
+                var mp = ClockPoint(cx, cy, r, eh);
+
+                if (isToday) {
+                    var diff = (eh - nowHr + 24.0) % 24.0;
+                    if (diff >= 0.05) {
+                        var arcBrush = new SolidColorBrush(Color.FromArgb(72, col.R, col.G, col.B));
+                        if (diff >= 23.95) {
+                            var fullArc = new Ellipse { Width = r * 2, Height = r * 2, Stroke = arcBrush, StrokeThickness = 3.6 };
+                            Canvas.SetLeft(fullArc, cx - r);
+                            Canvas.SetTop(fullArc, cy - r);
+                            canvas.Children.Add(fullArc);
+                        } else {
+                            var geom = CreateClockwiseArcGeometry(cx, cy, r, HourToDeg(nowHr), HourToDeg(eh));
+                            canvas.Children.Add(new System.Windows.Shapes.Path {
+                                Data = geom,
+                                Stroke = arcBrush,
+                                StrokeThickness = 3.6,
+                                StrokeStartLineCap = PenLineCap.Round,
+                                StrokeEndLineCap = PenLineCap.Round
+                            });
+                        }
+                    }
+                } else {
+                    canvas.Children.Add(new Line {
+                        X1 = cx, Y1 = cy, X2 = mp.X, Y2 = mp.Y,
+                        Stroke = new SolidColorBrush(Color.FromArgb(72, col.R, col.G, col.B)),
+                        StrokeThickness = 1.4
+                    });
+                }
+
+                var dotSz = ev.IsWeekly ? 7.2 : 6.8;
+                var evDot = new Ellipse {
+                    Width = dotSz,
+                    Height = dotSz,
+                    Fill = ev.IsWeekly ? (Brush)new SolidColorBrush(col) : palette.ShellBg,
+                    Stroke = ev.IsWeekly ? null : new SolidColorBrush(col),
+                    StrokeThickness = ev.IsWeekly ? 0 : 1.8,
+                    ToolTip = ShortAccountLabel(ev.Item) + " · " + ev.KindLabel + " " + ev.LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture)
+                };
+                Canvas.SetLeft(evDot, mp.X - dotSz / 2.0);
+                Canvas.SetTop(evDot, mp.Y - dotSz / 2.0);
+                canvas.Children.Add(evDot);
+            }
+
+            // Current-time radial hand when viewing today
+            if (isToday) {
+                var hp = ClockPoint(cx, cy, 46.0, nowHr);
+                canvas.Children.Add(new Line {
+                    X1 = cx, Y1 = cy, X2 = hp.X, Y2 = hp.Y,
+                    Stroke = palette.TextPrimary,
+                    StrokeThickness = 1.6,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+            }
+
+            // Inner hub badge showing selected day & next countdown/time
+            const double hubR = 21.5;
+            var hubBg = new Ellipse {
+                Width = hubR * 2,
+                Height = hubR * 2,
+                Fill = palette.ShellBg,
+                Opacity = 0.94,
+                Stroke = palette.Divider,
+                StrokeThickness = 0.9
+            };
+            Canvas.SetLeft(hubBg, cx - hubR);
+            Canvas.SetTop(hubBg, cy - hubR);
+            canvas.Children.Add(hubBg);
+
+            var lblTop = isToday ? L10n.T("cal_today") : target.ToString("MM-dd", CultureInfo.InvariantCulture);
+            var lblMain = shown.Count > 0
+                ? (isToday
+                    ? FormatCompactHours(Math.Max(0.02, (shown[0].LocalTime - nowLocal).TotalHours))
+                    : shown[0].LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture))
+                : nowLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+            var hubStack = new StackPanel {
+                Width = hubR * 2,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            hubStack.Children.Add(new TextBlock {
+                Text = lblTop,
+                FontFamily = SansFont,
+                FontSize = 8.5,
+                Foreground = palette.TextMuted,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            hubStack.Children.Add(new TextBlock {
+                Text = lblMain,
+                FontFamily = SansFont,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = palette.TextPrimary,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            Canvas.SetLeft(hubStack, cx - hubR);
+            Canvas.SetTop(hubStack, cy - 12.5);
+            canvas.Children.Add(hubStack);
+
+            return canvas;
+        }
+
+        private void AddClockNumeral(Canvas canvas, string text, double left, double top) {
+            var tb = new TextBlock {
+                Text = text,
+                FontFamily = SansFont,
+                FontSize = 8.5,
+                Foreground = palette.TextMuted
+            };
+            Canvas.SetLeft(tb, left);
+            Canvas.SetTop(tb, top);
+            canvas.Children.Add(tb);
+        }
+
+        private Canvas BuildCalendarDayRing(List<ResetEventItem> dayEvents) {
+            var colors = new List<Color>();
+            var seen = new HashSet<string>();
+            foreach (var ev in dayEvents) {
+                if (seen.Add(ev.Item.Account.Key)) colors.Add(ev.Item.AccentColor);
+            }
+            var canvas = new Canvas { Width = 26, Height = 26, IsHitTestVisible = false };
+            const double c = 13.0;
+            const double r = 11.2;
+            if (colors.Count == 1) {
+                var ring = new Ellipse {
+                    Width = r * 2,
+                    Height = r * 2,
+                    Stroke = new SolidColorBrush(colors[0]),
+                    StrokeThickness = 1.9
+                };
+                Canvas.SetLeft(ring, c - r);
+                Canvas.SetTop(ring, c - r);
+                canvas.Children.Add(ring);
+                return canvas;
+            }
+            var span = 360.0 / colors.Count;
+            var gap = Math.Min(16.0, span * 0.22);
+            for (var i = 0; i < colors.Count; i++) {
+                var startDeg = -90.0 + i * span + gap * 0.5;
+                var endDeg = startDeg + (span - gap);
+                canvas.Children.Add(new System.Windows.Shapes.Path {
+                    Data = CreateClockwiseArcGeometry(c, c, r, startDeg, endDeg),
+                    Stroke = new SolidColorBrush(colors[i]),
+                    StrokeThickness = 1.9,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+            }
+            return canvas;
+        }
+
+        private static double HourToDeg(double hour24) {
+            return (hour24 / 24.0) * 360.0 - 90.0;
+        }
+
+        private static Point ClockPoint(double cx, double cy, double r, double hour24) {
+            var rad = HourToDeg(hour24) * Math.PI / 180.0;
+            return new Point(cx + r * Math.Cos(rad), cy + r * Math.Sin(rad));
+        }
+
+        private static Geometry CreateClockwiseArcGeometry(double cx, double cy, double r, double startDeg, double endDeg) {
+            var sweep = (endDeg - startDeg) % 360.0;
+            if (sweep < 0) sweep += 360.0;
+            var rad0 = startDeg * Math.PI / 180.0;
+            var rad1 = (startDeg + sweep) * Math.PI / 180.0;
+            var p0 = new Point(cx + r * Math.Cos(rad0), cy + r * Math.Sin(rad0));
+            var p1 = new Point(cx + r * Math.Cos(rad1), cy + r * Math.Sin(rad1));
+            var seg = new ArcSegment(p1, new Size(r, r), 0, sweep > 180.0, SweepDirection.Clockwise, true);
+            var fig = new PathFigure(p0, new PathSegment[] { seg }, false);
+            return new PathGeometry(new[] { fig });
         }
 
         private static string ShortAccountLabel(AccountViewItem item) {

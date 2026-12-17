@@ -115,7 +115,7 @@ function settings(){
  +options('threshold',t.lbl_low_thresh,[10,15,20,30],['10%','15%','20%','30%'])
  +options('recover',t.lbl_notify_rec,[false,true])
  +'<div class=row><div class=grow>'+t.lbl_test_notify+'</div>'+btn(t.btn_send_test,"post('notify','CodexDock')")+'</div>'
- +'<small>'+t.sec_about+'</small><div class=row><div class=grow><b>CodexDock · macOS 1.0.2</b><small>github.com/youer1016/CodexDock</small></div>'+btn('Releases ↗',"post('repo')")+btn(github,"post('github')")+'</div>'
+ +'<small>'+t.sec_about+'</small><div class=row><div class=grow><b>CodexDock · macOS 1.3.0</b><small>github.com/youer1016/CodexDock</small></div>'+btn('Releases ↗',"post('repo')")+btn(github,"post('github')")+'</div>'
  +'<small>'+t.sec_storage+'</small><div class=row>'+btn(t.btn_open_dir,"post('folder')")+btn(t.btn_quit,"post('quit')")+'</div></div>'
 }
 function key(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
