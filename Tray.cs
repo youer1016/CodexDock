@@ -121,6 +121,8 @@ namespace CodexDock {
         private string cliInfo = "检测中…";
         private WinForms.ToolStripMenuItem exitMenuItem;
         private DateTime lastRefreshAllUtc = DateTime.MinValue;
+        private DateTime lastReleaseAttemptUtc = DateTime.MinValue;
+        private bool releaseChecking;
         private bool disposed;
 
         internal TrayController(Application app, AccountStore store, EventWaitHandle showEvent, bool startMinimized) {
@@ -165,7 +167,9 @@ namespace CodexDock {
                 SetStartupEnabled = OnSetStartupEnabled,
                 CheckUpdateRequested = () => { var ignored = CheckUpdatesAsync(); },
                 OpenRepoRequested = OpenGithubRepo,
-                RepoUrlChanged = OnRepoUrlChanged
+                RepoUrlChanged = OnRepoUrlChanged,
+                AddManualResetRequested = AddManualReset,
+                DeleteManualResetRequested = DeleteManualReset
             };
 
             menu.Opening += (s, e) => BuildTrayMenu();
@@ -187,6 +191,7 @@ namespace CodexDock {
             StartIpcListener();
             DetectEnvironmentAsync();
             ScanTelemetryAsync();
+            var ignoredRelease = MaybeAutoCheckUpdatesAsync();
 
             desktopRunning = CodexClient.IsDesktopRunning();
             RefreshUi();
@@ -296,6 +301,7 @@ namespace CodexDock {
 
         private void OnAutoRefreshTick(object sender, EventArgs e) {
             desktopRunning = CodexClient.IsDesktopRunning();
+            var ignoredRelease = MaybeAutoCheckUpdatesAsync();
             var ignored = RefreshAllAsync(false);
         }
 
@@ -392,7 +398,22 @@ namespace CodexDock {
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) scaleY = g.DpiY / 96.0;
             var maxDipH = (int)Math.Round(area.Height / scaleY);
 
-            window.UpdateData(items, state.Settings, desktopRunning, operationBusy, store.Home, cliInfo, msg, isErr, maxDipH, telemetry, state.WeeklyAnchors);
+            window.UpdateData(
+                items,
+                state.Settings,
+                desktopRunning,
+                operationBusy,
+                store.Home,
+                cliInfo,
+                msg,
+                isErr,
+                maxDipH,
+                telemetry,
+                state.WeeklyAnchors,
+                state.CreditRecords,
+                state.EarlyObservations,
+                state.ManualResets,
+                state.LatestReleaseVersion);
             UpdateTrayTooltip(current);
         }
 
@@ -513,12 +534,16 @@ namespace CodexDock {
 
             var okCount = 0;
             for (var i = 0; i < accounts.Count; i++) {
-                var key = accounts[i].Key;
+                var acc = accounts[i];
+                var key = acc.Key;
                 refreshingKeys.Remove(key);
                 var r = results[i];
                 if (r != null && r.Quota != null) {
+                    AccountQuota priorQuota;
+                    quotas.TryGetValue(key, out priorQuota);
                     quotas[key] = r.Quota;
                     if (String.IsNullOrEmpty(r.Quota.ErrorMessage)) {
+                        ProcessQuotaSuccess(r.UpdatedAccount ?? acc, priorQuota, r.Quota);
                         state.CachedQuotas[key] = r.Quota;
                         RecordRateSample(key, r.Quota);
                         UpdateWeeklyAnchor(key, r.Quota);
@@ -548,8 +573,11 @@ namespace CodexDock {
             try {
                 var res = await CodexClient.FetchQuotaAsync(account, store, lifetimeCts.Token);
                 if (res != null && res.Quota != null) {
+                    AccountQuota priorQuota;
+                    quotas.TryGetValue(account.Key, out priorQuota);
                     quotas[account.Key] = res.Quota;
                     if (String.IsNullOrEmpty(res.Quota.ErrorMessage)) {
+                        ProcessQuotaSuccess(res.UpdatedAccount ?? account, priorQuota, res.Quota);
                         state.CachedQuotas[account.Key] = res.Quota;
                         RecordRateSample(account.Key, res.Quota);
                         UpdateWeeklyAnchor(account.Key, res.Quota);
@@ -770,6 +798,10 @@ namespace CodexDock {
                         quotas.Remove(account.Key);
                         state.CachedQuotas.Remove(account.Key);
                         state.Aliases.Remove(account.Key);
+                        state.CreditRecords.Remove(account.Key);
+                        state.CreditFetchedAtUnix.Remove(account.Key);
+                        state.EarlyObservations.Remove(account.Key);
+                        state.ManualResets.RemoveAll(e => e.AccountKey == account.Key);
                         store.SaveState(state);
                         statusMessage = "已删除档案 " + account.Email;
                         statusIsError = false;
@@ -861,6 +893,30 @@ namespace CodexDock {
             }
         }
 
+        private async Task MaybeAutoCheckUpdatesAsync() {
+            if (releaseChecking || disposed) return;
+            var url = EffectiveRepoUrl();
+            if (String.IsNullOrWhiteSpace(url)) return;
+            var nowUnix = QuotaBurnAnalyzer.ToUnix(DateTime.UtcNow);
+            if (nowUnix - state.ReleaseCheckedAtUnix < 21600) return;
+            if ((DateTime.UtcNow - lastReleaseAttemptUtc).TotalSeconds < 1800) return;
+
+            lastReleaseAttemptUtc = DateTime.UtcNow;
+            releaseChecking = true;
+            try {
+                var res = await GithubUpdater.CheckLatestAsync(url, lifetimeCts.Token);
+                if (disposed || res == null || !res.Success || res.NoReleasesYet || String.IsNullOrEmpty(res.LatestVersion)) return;
+                wpfApp.Dispatcher.BeginInvoke(new Action(() => {
+                    state.LatestReleaseVersion = res.LatestVersion;
+                    state.ReleaseCheckedAtUnix = QuotaBurnAnalyzer.ToUnix(DateTime.UtcNow);
+                    store.SaveState(state);
+                    RefreshUi();
+                }));
+            } catch {} finally {
+                releaseChecking = false;
+            }
+        }
+
         private async Task CheckUpdatesAsync() {
             var url = EffectiveRepoUrl();
             if (String.IsNullOrWhiteSpace(url)) {
@@ -869,24 +925,116 @@ namespace CodexDock {
                 });
                 return;
             }
+            if (releaseChecking) return;
+            releaseChecking = true;
+            lastReleaseAttemptUtc = DateTime.UtcNow;
 
             window.SetUpdateStatus(true, null, false, false, null);
             var res = await GithubUpdater.CheckLatestAsync(url, lifetimeCts.Token);
+            releaseChecking = false;
             if (disposed) return;
 
             wpfApp.Dispatcher.BeginInvoke(new Action(() => {
                 if (res.Success) {
                     if (res.NoReleasesYet) {
                         window.SetUpdateStatus(false, L10n.F("upd_none", AppMeta.Version), false, false, res.ReleaseUrl);
-                    } else if (res.HasUpdate) {
-                        window.SetUpdateStatus(false, L10n.F("upd_found", res.LatestVersion), true, false, res.ReleaseUrl);
                     } else {
-                        window.SetUpdateStatus(false, L10n.F("upd_latest", AppMeta.Version), false, false, res.ReleaseUrl);
+                        state.LatestReleaseVersion = res.LatestVersion ?? "";
+                        state.ReleaseCheckedAtUnix = QuotaBurnAnalyzer.ToUnix(DateTime.UtcNow);
+                        store.SaveState(state);
+                        if (res.HasUpdate) {
+                            window.SetUpdateStatus(false, L10n.F("upd_found", "v" + res.LatestVersion), true, false, res.ReleaseUrl);
+                        } else {
+                            window.SetUpdateStatus(false, L10n.F("upd_latest", AppMeta.Version), false, false, res.ReleaseUrl);
+                        }
                     }
+                    RefreshUi();
                 } else {
                     window.SetUpdateStatus(false, L10n.F("upd_fail", res.ErrorMessage ?? "Error"), false, true, null);
                 }
             }));
+        }
+
+        private void AddManualReset(string accountKey, int kind, long timestampUnix) {
+            if (String.IsNullOrEmpty(accountKey) || timestampUnix <= 0) return;
+            var id = QuotaBurnAnalyzer.ToUnix(DateTime.UtcNow) * 1000L + (DateTime.UtcNow.Millisecond % 1000);
+            state.ManualResets.Add(new ManualResetEntry {
+                Id = id,
+                AccountKey = accountKey,
+                Kind = kind,
+                TimestampUnix = timestampUnix
+            });
+            store.SaveState(state);
+            RefreshUi();
+        }
+
+        private void DeleteManualReset(long id) {
+            state.ManualResets.RemoveAll(e => e.Id == id);
+            store.SaveState(state);
+            RefreshUi();
+        }
+
+        private void ProcessQuotaSuccess(Account account, AccountQuota priorQuota, AccountQuota liveQuota) {
+            if (account == null || liveQuota == null) return;
+            var key = account.Key;
+            var nowUnix = QuotaBurnAnalyzer.ToUnix(DateTime.UtcNow);
+
+            // Track early recovery observations separately from confirmed credit grants/redemptions
+            if (priorQuota != null && priorQuota.Windows.Count > 0 && liveQuota.Windows.Count > 0) {
+                var earlyRecovered = false;
+                foreach (var prevW in priorQuota.Windows) {
+                    if (prevW.ResetAtUnix <= nowUnix + 60) continue;
+                    if (prevW.UsedPercent < 5.0) continue;
+                    var curW = liveQuota.Windows.FirstOrDefault(w => w.WindowMinutes > 0 && prevW.WindowMinutes > 0
+                        ? w.WindowMinutes == prevW.WindowMinutes
+                        : String.Equals(w.Kind, prevW.Kind, StringComparison.Ordinal));
+                    if (curW != null && curW.UsedPercent <= 1.0) {
+                        earlyRecovered = true;
+                        break;
+                    }
+                }
+                if (earlyRecovered) {
+                    List<long> obs;
+                    if (!state.EarlyObservations.TryGetValue(key, out obs) || obs == null) {
+                        obs = new List<long>();
+                        state.EarlyObservations[key] = obs;
+                    }
+                    obs.Add(nowUnix);
+                    while (obs.Count > 60) obs.RemoveAt(0);
+                }
+            }
+
+            if (liveQuota.ResetCards.HasValue) {
+                var priorCards = priorQuota != null ? priorQuota.ResetCards : null;
+                long lastFetched;
+                state.CreditFetchedAtUnix.TryGetValue(key, out lastFetched);
+                if (priorCards != liveQuota.ResetCards || (nowUnix - lastFetched) > 3600) {
+                    var capturedAcc = account;
+                    var capturedNow = nowUnix;
+                    Task.Run(async () => {
+                        try {
+                            var fetched = await CodexClient.FetchResetCreditsAsync(capturedAcc, lifetimeCts.Token).ConfigureAwait(false);
+                            if (disposed || fetched == null) return;
+                            wpfApp.Dispatcher.BeginInvoke(new Action(() => {
+                                if (disposed) return;
+                                List<ResetCreditRecord> records;
+                                if (!state.CreditRecords.TryGetValue(key, out records) || records == null) {
+                                    records = new List<ResetCreditRecord>();
+                                    state.CreditRecords[key] = records;
+                                }
+                                foreach (var rec in fetched) {
+                                    records.RemoveAll(r => r.Id == rec.Id);
+                                    records.Add(rec);
+                                }
+                                while (records.Count > 200) records.RemoveAt(0);
+                                state.CreditFetchedAtUnix[key] = capturedNow;
+                                store.SaveState(state);
+                                RefreshUi();
+                            }));
+                        } catch {}
+                    });
+                }
+            }
         }
 
         private void ScanTelemetryAsync() {

@@ -236,6 +236,7 @@ namespace CodexDock {
         private const string OAuthClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
         private const string TokenEndpoint = "https://auth.openai.com/oauth/token";
         private const string UsageEndpoint = "https://chatgpt.com/backend-api/wham/usage";
+        private const string ResetCreditsEndpoint = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
         private static readonly HttpClient Http = CreateHttpClient();
         private static string cachedCliPath;
         private static bool cliSearched;
@@ -560,7 +561,77 @@ namespace CodexDock {
                 };
             }
 
+            var resetCredits = Json.Map(root, "rate_limit_reset_credits");
+            if (resetCredits != null) {
+                quota.ResetCards = Json.Int(resetCredits, "available_count");
+            }
+
             return quota;
+        }
+
+        internal static async Task<List<ResetCreditRecord>> FetchResetCreditsAsync(Account account, CancellationToken ct) {
+            if (account == null || String.IsNullOrEmpty(account.AccessToken)) return null;
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct)) {
+                cts.CancelAfter(TimeSpan.FromSeconds(6));
+                using (var req = new HttpRequestMessage(HttpMethod.Get, ResetCreditsEndpoint)) {
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.AccessToken);
+                    if (!String.IsNullOrWhiteSpace(account.Workspace))
+                        req.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", account.Workspace);
+
+                    using (var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false)) {
+                        if (!resp.IsSuccessStatusCode) return null;
+                        var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var root = Json.Read(body);
+                        var arr = Json.Array(root, "credits");
+                        if (arr == null) return null;
+
+                        var list = new List<ResetCreditRecord>();
+                        foreach (var item in arr) {
+                            var cm = item as Dictionary<string, object>;
+                            if (cm == null) continue;
+                            var rawId = Json.String(cm, "id");
+                            if (String.IsNullOrEmpty(rawId)) continue;
+                            var usedObj = Json.Value(cm, "redeemed_at") ?? Json.Value(cm, "used_at");
+                            list.Add(new ResetCreditRecord {
+                                Id = HashCreditId(rawId),
+                                GrantedAtUnix = ParseUnixSeconds(Json.Value(cm, "granted_at")),
+                                ExpiresAtUnix = ParseUnixSeconds(Json.Value(cm, "expires_at")),
+                                UsedAtUnix = ParseUnixSeconds(usedObj),
+                                Status = Json.String(cm, "status") ?? ""
+                            });
+                        }
+                        return list;
+                    }
+                }
+            }
+        }
+
+        private static string HashCreditId(string rawId) {
+            using (var sha = SHA256.Create()) {
+                var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(rawId));
+                return Convert.ToBase64String(hash).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            }
+        }
+
+        private static long ParseUnixSeconds(object value) {
+            if (value == null) return 0;
+            var s = value as string;
+            if (!String.IsNullOrWhiteSpace(s)) {
+                double num;
+                if (Double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out num) && num > 0)
+                    return num < 100000000000.0 ? (long)Math.Round(num) : (long)Math.Round(num / 1000.0);
+                DateTimeOffset dto;
+                if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out dto))
+                    return dto.ToUnixTimeSeconds();
+                return 0;
+            }
+            try {
+                var d = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                if (d <= 0) return 0;
+                return d < 100000000000.0 ? (long)Math.Round(d) : (long)Math.Round(d / 1000.0);
+            } catch {
+                return 0;
+            }
         }
 
         private static void AddWindowIfPresent(List<QuotaWindow> target, Dictionary<string, object> windowMap, string kind, string customTitle) {
@@ -883,15 +954,23 @@ namespace CodexDock {
                 return new UpdateCheckResult { Success = true, NoReleasesYet = true, ReleaseUrl = url };
             }
             var cleanRemote = tag.Trim().TrimStart('v', 'V').Split('-')[0];
-            var curVer = ParseVersion(AppMeta.Version);
-            var remVer = ParseVersion(cleanRemote);
-            var hasUpd = curVer != null && remVer != null ? remVer > curVer : !String.Equals(cleanRemote, AppMeta.Version, StringComparison.OrdinalIgnoreCase);
+            var hasUpd = IsNewerVersion(cleanRemote, AppMeta.Version);
             return new UpdateCheckResult {
                 Success = true,
                 HasUpdate = hasUpd,
-                LatestVersion = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag : "v" + tag,
+                LatestVersion = cleanRemote,
                 ReleaseUrl = url
             };
+        }
+
+        internal static bool IsNewerVersion(string candidate, string baseline) {
+            if (String.IsNullOrWhiteSpace(candidate) || String.IsNullOrWhiteSpace(baseline)) return false;
+            var cleanCand = candidate.Trim().TrimStart('v', 'V').Split('-')[0];
+            var cleanBase = baseline.Trim().TrimStart('v', 'V').Split('-')[0];
+            var c = ParseVersion(cleanCand);
+            var b = ParseVersion(cleanBase);
+            if (c != null && b != null) return c > b;
+            return !String.Equals(cleanCand, cleanBase, StringComparison.OrdinalIgnoreCase);
         }
 
         private static Version ParseVersion(string s) {

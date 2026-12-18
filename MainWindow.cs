@@ -155,6 +155,12 @@ namespace CodexDock {
         private readonly Border statusBanner = new Border();
         private readonly TextBlock statusText = new TextBlock();
         private readonly Grid overlayHost = new Grid();
+        private readonly Canvas hintCanvas = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
+        private readonly Border hintBox = new Border {
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 15, ShadowDepth = 3, Opacity = 0.16 }
+        };
 
         private ThemePalette palette;
         private bool pinned;
@@ -179,6 +185,10 @@ namespace CodexDock {
         private int maxWorkingDip = 900;
         private TelemetryStore telemetryStore;
         private Dictionary<string, long> currentWeeklyAnchors = new Dictionary<string, long>();
+        private Dictionary<string, List<ResetCreditRecord>> currentCreditRecords = new Dictionary<string, List<ResetCreditRecord>>();
+        private Dictionary<string, List<long>> currentEarlyObservations = new Dictionary<string, List<long>>();
+        private List<ManualResetEntry> currentManualResets = new List<ManualResetEntry>();
+        private string latestReleaseVersion = "";
         private string selectedVizAccountKey;
         private bool ganttWeeklyMode;
         private DateTime calendarMonth = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
@@ -211,6 +221,8 @@ namespace CodexDock {
         internal Action CheckUpdateRequested;
         internal Action OpenRepoRequested;
         internal Action<string> RepoUrlChanged;
+        internal Action<string, int, long> AddManualResetRequested;
+        internal Action<long> DeleteManualResetRequested;
 
         internal MainWindow(ImageSource logo) {
             logoSource = logo;
@@ -241,6 +253,8 @@ namespace CodexDock {
             rootHost.Children.Add(shellBorder);
             overlayHost.Visibility = Visibility.Collapsed;
             rootHost.Children.Add(overlayHost);
+            hintCanvas.Children.Add(hintBox);
+            rootHost.Children.Add(hintCanvas);
             Content = rootHost;
 
             listScroller.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -248,6 +262,8 @@ namespace CodexDock {
             listScroller.MaxHeight = 840;
             listScroller.PanningMode = PanningMode.VerticalOnly;
             listScroller.Content = cardsPanel;
+            listScroller.ScrollChanged += (s, e) => HideHoverHint();
+            MouseLeave += (s, e) => HideHoverHint();
 
             SizeChanged += (s, e) => {
                 if (IsVisible && lastAnchorPhysical.HasValue) ClampPositionToAnchor(lastAnchorPhysical.Value);
@@ -391,7 +407,11 @@ namespace CodexDock {
             bool isError,
             int maxWorkingHeightDip,
             TelemetryStore telemetry,
-            Dictionary<string, long> weeklyAnchors) {
+            Dictionary<string, long> weeklyAnchors,
+            Dictionary<string, List<ResetCreditRecord>> creditRecords,
+            Dictionary<string, List<long>> earlyObservations,
+            List<ManualResetEntry> manualResets,
+            string latestRelease) {
             currentItems = items != null ? items.ToList() : new List<AccountViewItem>();
             currentSettings = settings ?? new AppSettings();
             desktopRunning = isDesktopRunning;
@@ -402,6 +422,10 @@ namespace CodexDock {
             currentMessageIsError = isError;
             telemetryStore = telemetry;
             currentWeeklyAnchors = weeklyAnchors ?? new Dictionary<string, long>();
+            currentCreditRecords = creditRecords ?? new Dictionary<string, List<ResetCreditRecord>>();
+            currentEarlyObservations = earlyObservations ?? new Dictionary<string, List<long>>();
+            currentManualResets = manualResets ?? new List<ManualResetEntry>();
+            latestReleaseVersion = latestRelease ?? "";
 
             maxWorkingDip = maxWorkingHeightDip > 300 ? maxWorkingHeightDip : 900;
             MaxHeight = Math.Max(640, maxWorkingDip - 12);
@@ -693,7 +717,92 @@ namespace CodexDock {
             oauthHintLabel = null;
         }
 
+        private void HideHoverHint() {
+            if (hintBox.Visibility != Visibility.Collapsed) {
+                hintBox.Visibility = Visibility.Collapsed;
+                hintBox.Child = null;
+            }
+        }
+
+        private void ShowHoverHint(string text, Point posInRoot, bool isHelpCard) {
+            if (!isHelpCard && String.IsNullOrEmpty(text)) {
+                HideHoverHint();
+                return;
+            }
+
+            if (isHelpCard) {
+                var helpStack = new StackPanel();
+                helpStack.Children.Add(new TextBlock {
+                    Text = L10n.T("btn_save_cur"), FontFamily = SansFont, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = palette.TextPrimary
+                });
+                helpStack.Children.Add(new TextBlock {
+                    Text = L10n.T("help_save_desc"), FontFamily = SansFont, FontSize = 11.5, Foreground = palette.TextPrimary,
+                    TextWrapping = TextWrapping.Wrap, LineHeight = 17, Margin = new Thickness(0, 2, 0, 8)
+                });
+                helpStack.Children.Add(new TextBlock {
+                    Text = L10n.T("btn_import"), FontFamily = SansFont, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = palette.TextPrimary
+                });
+                helpStack.Children.Add(new TextBlock {
+                    Text = L10n.T("help_import_desc"), FontFamily = SansFont, FontSize = 11.5, Foreground = palette.TextPrimary,
+                    TextWrapping = TextWrapping.Wrap, LineHeight = 17, Margin = new Thickness(0, 2, 0, 0)
+                });
+
+                hintBox.Width = 258;
+                hintBox.ClearValue(FrameworkElement.MaxWidthProperty);
+                hintBox.Background = palette.ShellBg;
+                hintBox.BorderBrush = palette.ShellBorder;
+                hintBox.BorderThickness = new Thickness(1);
+                hintBox.CornerRadius = new CornerRadius(12);
+                hintBox.Padding = new Thickness(13, 11, 13, 11);
+                hintBox.Child = helpStack;
+                hintBox.Measure(new Size(258, Double.PositiveInfinity));
+            } else {
+                var tb = new TextBlock {
+                    Text = text,
+                    FontFamily = SansFont,
+                    FontSize = 11,
+                    Foreground = palette.ShellBg,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 16.5
+                };
+                hintBox.ClearValue(FrameworkElement.WidthProperty);
+                hintBox.MaxWidth = 340;
+                hintBox.Background = palette.TextPrimary;
+                hintBox.BorderBrush = Brushes.Transparent;
+                hintBox.BorderThickness = new Thickness(0);
+                hintBox.CornerRadius = new CornerRadius(7);
+                hintBox.Padding = new Thickness(9, 6, 9, 6);
+                hintBox.Child = tb;
+                hintBox.Measure(new Size(340, Double.PositiveInfinity));
+            }
+
+            var w = hintBox.DesiredSize.Width;
+            var h = hintBox.DesiredSize.Height;
+            var maxW = rootHost.ActualWidth > 0 ? rootHost.ActualWidth : Width;
+            var maxH = rootHost.ActualHeight > 0 ? rootHost.ActualHeight : Height;
+            var left = Math.Max(6.0, Math.Min(posInRoot.X + 10.0, maxW - w - 6.0));
+            var top = posInRoot.Y > h + 16.0 ? posInRoot.Y - h - 10.0 : posInRoot.Y + 12.0;
+            top = Math.Max(6.0, Math.Min(top, maxH - h - 6.0));
+
+            Canvas.SetLeft(hintBox, left);
+            Canvas.SetTop(hintBox, top);
+            hintBox.Visibility = Visibility.Visible;
+        }
+
+        private void AttachHoverHint(FrameworkElement el, Func<string> textProvider, bool isHelpCard) {
+            el.MouseEnter += (s, e) => {
+                var txt = textProvider != null ? textProvider() : null;
+                ShowHoverHint(txt, e.GetPosition(rootHost), isHelpCard);
+            };
+            el.MouseMove += (s, e) => {
+                var txt = textProvider != null ? textProvider() : null;
+                ShowHoverHint(txt, e.GetPosition(rootHost), isHelpCard);
+            };
+            el.MouseLeave += (s, e) => HideHoverHint();
+        }
+
         private void Rebuild() {
+            HideHoverHint();
             L10n.SetLanguage(currentSettings.Language);
             palette = ThemePalette.Create(currentSettings.Theme);
             shellBorder.Background = palette.ShellBg;
@@ -814,24 +923,40 @@ namespace CodexDock {
             });
 
             var activeItem = currentItems.FirstOrDefault(x => x.Active);
-            string subText;
             if (activeItem != null) {
                 var shortName = ShortAccountLabel(activeItem);
-                if (activeItem.Quota != null && activeItem.Quota.Windows.Count > 0)
-                    subText = L10n.F("hdr_sub_active", currentItems.Count, shortName, FormatSummaryNumbers(activeItem.Quota));
-                else
-                    subText = L10n.F("hdr_sub_active_plain", currentItems.Count, shortName);
+                var sumPanel = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+                sumPanel.Children.Add(new TextBlock {
+                    Text = L10n.FormatHeaderActive(shortName),
+                    FontFamily = SansFont,
+                    FontSize = 10.5,
+                    LineHeight = 14.5,
+                    Foreground = palette.TextMuted
+                });
+                if (activeItem.Quota != null && activeItem.Quota.Windows.Count > 0) {
+                    var sumNums = FormatSummaryNumbers(activeItem.Quota);
+                    if (!String.IsNullOrEmpty(sumNums)) {
+                        sumPanel.Children.Add(new TextBlock {
+                            Text = " · " + sumNums,
+                            FontFamily = SansFont,
+                            FontSize = 10.5,
+                            LineHeight = 14.5,
+                            Foreground = palette.TextMuted
+                        });
+                    }
+                }
+                titleStack.Children.Add(sumPanel);
             } else {
-                subText = L10n.F("hdr_sub_empty", currentItems.Count);
+                titleStack.Children.Add(new TextBlock {
+                    Text = L10n.F("hdr_sub_empty", currentItems.Count),
+                    FontFamily = SansFont,
+                    FontSize = 10.5,
+                    LineHeight = 14.5,
+                    Foreground = palette.TextMuted,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
             }
-            titleStack.Children.Add(new TextBlock {
-                Text = subText,
-                FontFamily = SansFont,
-                FontSize = 11,
-                Foreground = palette.TextMuted,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 1.5, 0, 0)
-            });
             Grid.SetColumn(titleStack, 1);
             grid.Children.Add(titleStack);
 
@@ -953,10 +1078,11 @@ namespace CodexDock {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            var hasUpdate = updateHasNew || GithubUpdater.IsNewerVersion(latestReleaseVersion, AppMeta.Version);
             var tabs = new StackPanel { Orientation = Orientation.Horizontal };
-            tabs.Children.Add(CreateUnderlineTab(L10n.T("tab_accounts"), activeTab == 0, () => SwitchTab(0)));
-            tabs.Children.Add(CreateUnderlineTab(L10n.T("tab_viz"), activeTab == 1, () => SwitchTab(1)));
-            tabs.Children.Add(CreateUnderlineTab(L10n.T("tab_settings"), activeTab == 2, () => SwitchTab(2)));
+            tabs.Children.Add(CreateUnderlineTab(L10n.T("tab_accounts"), activeTab == 0, false, () => SwitchTab(0)));
+            tabs.Children.Add(CreateUnderlineTab(L10n.T("tab_viz"), activeTab == 1, false, () => SwitchTab(1)));
+            tabs.Children.Add(CreateUnderlineTab(L10n.T("tab_settings"), activeTab == 2, hasUpdate, () => SwitchTab(2)));
             Grid.SetColumn(tabs, 0);
             bar.Children.Add(tabs);
 
@@ -992,25 +1118,26 @@ namespace CodexDock {
                                 Background = palette.SubtleSurface,
                                 BorderBrush = palette.Divider,
                                 BorderThickness = new Thickness(0, 0, 0, 1),
-                                Padding = new Thickness(16, 7, 16, 7)
+                                Padding = new Thickness(14, 6, 14, 6)
                             };
                             var rg = new Grid();
                             rg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                             rg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+                            var bestScore = Math.Round(best.Quota.ScoreForSwitch()).ToString("0", CultureInfo.InvariantCulture) + "%";
                             var msg = new TextBlock {
-                                Text = L10n.F("rec_low", ShortAccountLabel(best), FormatSummaryNumbers(best.Quota)),
+                                Text = L10n.F("rec_low", ShortAccountLabel(best), bestScore),
                                 FontFamily = SansFont,
                                 FontSize = 11.5,
-                                Foreground = palette.OrangeText,
-                                TextTrimming = TextTrimming.CharacterEllipsis,
+                                Foreground = ThemePalette.BrushOf("#ED9200"),
+                                TextWrapping = TextWrapping.Wrap,
                                 VerticalAlignment = VerticalAlignment.Center,
-                                Margin = new Thickness(0, 0, 10, 0)
+                                Margin = new Thickness(0, 0, 8, 0)
                             };
                             Grid.SetColumn(msg, 0);
                             rg.Children.Add(msg);
 
-                            var quickSwitch = CreateTextLinkButton(L10n.T("rec_switch"), palette.TextPrimary, palette.OrangeText, 11.5, () => {
+                            var quickSwitch = CreateTextLinkButton(L10n.T("rec_switch"), palette.TextPrimary, ThemePalette.BrushOf("#ED9200"), 11.5, () => {
                                 if (!busy && SwitchAccountRequested != null) SwitchAccountRequested(best.Account);
                             });
                             quickSwitch.FontWeight = FontWeights.SemiBold;
@@ -1027,16 +1154,26 @@ namespace CodexDock {
             return wrap;
         }
 
-        private Button CreateUnderlineTab(string title, bool selected, Action onClick) {
+        private Button CreateUnderlineTab(string title, bool selected, bool showBadge, Action onClick) {
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock {
+            var labelRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 7) };
+            labelRow.Children.Add(new TextBlock {
                 Text = title,
                 FontFamily = SansFont,
                 FontSize = 12,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = selected ? palette.TextPrimary : palette.TextMuted,
-                Margin = new Thickness(0, 2, 0, 7)
+                Foreground = selected ? palette.TextPrimary : palette.TextMuted
             });
+            if (showBadge) {
+                labelRow.Children.Add(new Ellipse {
+                    Width = 6.5,
+                    Height = 6.5,
+                    Fill = ThemePalette.BrushOf("#FF453A"),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(4, 1, 0, 0)
+                });
+            }
+            sp.Children.Add(labelRow);
             sp.Children.Add(new Border {
                 Height = 2,
                 CornerRadius = new CornerRadius(1),
@@ -1091,7 +1228,7 @@ namespace CodexDock {
                     cardsPanel.Children.Add(new Border {
                         Height = 1,
                         Background = palette.Divider,
-                        Margin = new Thickness(16, 0, 16, 0)
+                        Margin = new Thickness(0)
                     });
                 }
             }
@@ -1101,73 +1238,71 @@ namespace CodexDock {
             var account = item.Account;
             var rowWrap = new Border {
                 Background = item.Active ? palette.ActiveRowTint : Brushes.Transparent,
-                Padding = new Thickness(16, 10, 14, 10)
+                Padding = new Thickness(20, 10, 14, 10)
             };
 
             var stack = new StackPanel();
 
-            // Top line: Account color dot + Name/Email + Plan + Inline status/action
+            // Top line: Account color dot (aligned in left gutter) + Wrapped Name/Plan/Workspace/Limited + Inline action controls
             var topGrid = new Grid();
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var titleLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-            titleLine.Children.Add(new Ellipse {
+            var titleContainer = new Grid { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var dotEl = new Ellipse {
                 Width = 7,
                 Height = 7,
                 Fill = new SolidColorBrush(item.AccentColor),
-                Margin = new Thickness(0, 0, 7, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                Margin = new Thickness(-12, 6, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            titleContainer.Children.Add(dotEl);
 
-            var displayTitle = !String.IsNullOrWhiteSpace(item.Alias) ? item.Alias : account.Email;
-            titleLine.Children.Add(new TextBlock {
-                Text = displayTitle,
+            var titleTb = new TextBlock {
                 FontFamily = SansFont,
-                FontSize = 13,
-                FontWeight = item.Active ? FontWeights.SemiBold : FontWeights.Medium,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = palette.TextPrimary,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 215,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18.5,
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = account.Email
-            });
+            };
+            titleTb.Inlines.Add(new System.Windows.Documents.Run(ShortAccountLabel(item)));
 
             var plan = (item.Quota != null && !String.IsNullOrEmpty(item.Quota.PlanType))
                 ? item.Quota.PlanType
                 : account.PlanType;
-            if (!String.IsNullOrEmpty(plan)) {
-                titleLine.Children.Add(new TextBlock {
-                    Text = plan.ToUpperInvariant(),
-                    FontFamily = SansFont,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = palette.TextMuted,
-                    Margin = new Thickness(7, 1, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
+            var hasDupEmail = currentItems.Count(x => String.Equals(x.Account.Email, account.Email, StringComparison.OrdinalIgnoreCase)) > 1;
+            var subMeta = new List<string>();
+            if (!String.IsNullOrEmpty(plan)) subMeta.Add(plan.ToUpperInvariant());
+            if (hasDupEmail && !String.IsNullOrWhiteSpace(account.ShortWorkspace)) subMeta.Add(account.ShortWorkspace);
+            if (subMeta.Count > 0) {
+                titleTb.Inlines.Add(new System.Windows.Documents.Run(" " + String.Join(" ", subMeta.ToArray())) {
+                    FontSize = 11,
+                    FontWeight = FontWeights.Normal,
+                    Foreground = palette.TextMuted
                 });
             }
 
             if (item.Quota != null && (item.Quota.LimitReached || !item.Quota.Allowed)) {
-                titleLine.Children.Add(new TextBlock {
-                    Text = L10n.T("rate_limited"),
-                    FontFamily = SansFont,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = palette.RedText,
-                    Margin = new Thickness(5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
+                titleTb.Inlines.Add(new System.Windows.Documents.Run(" " + L10n.T("rate_limited")) {
+                    FontSize = 11,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemePalette.BrushOf("#E44949")
                 });
             }
-            Grid.SetColumn(titleLine, 0);
-            topGrid.Children.Add(titleLine);
+            titleContainer.Children.Add(titleTb);
+            Grid.SetColumn(titleContainer, 0);
+            topGrid.Children.Add(titleContainer);
 
-            // Right side controls (minimalist)
+            // Right side controls
             var actRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (!item.Active) {
-                var switchBtn = CreateFlatButton(L10n.T("btn_switch"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11, new Thickness(9, 3, 9, 3));
-                switchBtn.FontWeight = FontWeights.Medium;
-                switchBtn.Margin = new Thickness(0, 0, 3, 0);
+                var switchBtn = CreateFlatButton(L10n.T("btn_switch"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11.5, new Thickness(10, 3, 10, 3));
+                switchBtn.FontWeight = FontWeights.Normal;
+                switchBtn.Margin = new Thickness(0, 0, 4, 0);
                 switchBtn.IsEnabled = !busy;
                 switchBtn.Click += (s, e) => {
                     if (SwitchAccountRequested != null) SwitchAccountRequested(account);
@@ -1177,9 +1312,9 @@ namespace CodexDock {
                 actRow.Children.Add(new TextBlock {
                     Text = L10n.T("badge_active"),
                     FontFamily = SansFont,
-                    FontSize = 11,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = palette.GreenText,
+                    FontSize = 12,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemePalette.BrushOf("#16AD48"),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 6, 0)
                 });
@@ -1202,40 +1337,67 @@ namespace CodexDock {
             topGrid.Children.Add(actRow);
             stack.Children.Add(topGrid);
 
-            var subParts = new List<string>();
-            if (!String.IsNullOrWhiteSpace(item.Alias)) subParts.Add(account.Email);
-            else subParts.Add(L10n.F("workspace", account.ShortWorkspace));
+            var subWrap = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
+            subWrap.Children.Add(new TextBlock {
+                Text = account.Email,
+                FontFamily = SansFont,
+                FontSize = 11,
+                Foreground = palette.TextMuted,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 14.5
+            });
             if (item.Quota != null) {
                 var age = item.Quota.FormatAge();
-                if (!String.IsNullOrEmpty(age)) subParts.Add(item.Quota.Source == "cache" ? L10n.F("cached", age) : age);
-            }
-            stack.Children.Add(new TextBlock {
-                Text = String.Join(" · ", subParts.ToArray()),
-                FontFamily = SansFont,
-                FontSize = 10.5,
-                Foreground = palette.TextMuted,
-                Margin = new Thickness(14, 1, 0, 7)
-            });
-
-            if (item.Refreshing && item.Quota == null) {
-                stack.Children.Add(new TextBlock {
-                    Text = L10n.T("fetching_quota"),
+                if (!String.IsNullOrEmpty(age)) {
+                    var ageDisplay = item.Quota.Source == "cache" ? L10n.F("cached", age) : age;
+                    string ageTip = item.Quota.FetchedAtUtc != DateTime.MinValue
+                        ? (L10n.T("last_quota_refresh") + " · " + item.Quota.FetchedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+                        : null;
+                    subWrap.Children.Add(new TextBlock {
+                        Text = " · ",
+                        FontFamily = SansFont,
+                        FontSize = 11,
+                        Foreground = palette.TextMuted,
+                        LineHeight = 14.5
+                    });
+                    var ageTb = new TextBlock {
+                        Text = ageDisplay,
+                        FontFamily = SansFont,
+                        FontSize = 11,
+                        Foreground = palette.TextMuted,
+                        LineHeight = 14.5,
+                        Cursor = ageTip != null ? Cursors.Help : Cursors.Arrow
+                    };
+                    if (ageTip != null) AttachHoverHint(ageTb, () => ageTip, false);
+                    subWrap.Children.Add(ageTb);
+                }
+            } else {
+                subWrap.Children.Add(new TextBlock {
+                    Text = " · " + L10n.T("fetching_quota"),
                     FontFamily = SansFont,
                     FontSize = 11,
                     Foreground = palette.TextMuted,
-                    Margin = new Thickness(14, 0, 0, 0)
+                    LineHeight = 14.5
                 });
+            }
+            stack.Children.Add(subWrap);
+
+            if (item.Refreshing && item.Quota == null) {
+                // Initial state already indicated on line above
             } else if (item.Quota != null && item.Quota.AuthExpired) {
-                stack.Children.Add(BuildExpiredBox(account, item.Quota.ErrorMessage));
+                var expBox = BuildExpiredBox(account, item.Quota.ErrorMessage);
+                expBox.Margin = new Thickness(0, 2, 0, 0);
+                stack.Children.Add(expBox);
             } else if (item.Quota != null && !String.IsNullOrEmpty(item.Quota.ErrorMessage) && item.Quota.Windows.Count == 0) {
-                stack.Children.Add(BuildErrorBox(account, item.Quota.ErrorMessage));
+                var errBox = BuildErrorBox(account, item.Quota.ErrorMessage);
+                errBox.Margin = new Thickness(0, 2, 0, 0);
+                stack.Children.Add(errBox);
             } else if (item.Quota != null && item.Quota.Windows.Count > 0) {
                 var qGrid = BuildBareQuotaGrid(item.Quota, item.Burn);
-                qGrid.Margin = new Thickness(14, 0, 0, 0);
                 stack.Children.Add(qGrid);
                 var extras = BuildExtraTextLine(item.Quota);
                 if (extras != null) {
-                    extras.Margin = new Thickness(14, 5, 0, 0);
+                    extras.Margin = new Thickness(0, 5, 0, 0);
                     stack.Children.Add(extras);
                 }
             }
@@ -1246,10 +1408,14 @@ namespace CodexDock {
 
         private Grid BuildBareQuotaGrid(AccountQuota quota, QuotaBurnAnalysis burn) {
             var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Headers (aligned top, expands uniformly)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Aligned 5px progress tracks
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Burn speed & runway summary
+
             var count = Math.Min(2, quota.Windows.Count);
             for (var i = 0; i < count; i++) {
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                if (i < count - 1) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                if (i < count - 1) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
             }
 
             for (var i = 0; i < count; i++) {
@@ -1258,53 +1424,98 @@ namespace CodexDock {
                 if (burn != null) {
                     rateText = (w.Kind == "primary" || w.WindowMinutes <= 360) ? burn.PrimarySummary : burn.SecondarySummary;
                 }
-                var colPanel = BuildBareQuotaColumn(w, rateText);
-                Grid.SetColumn(colPanel, i * 2);
-                grid.Children.Add(colPanel);
+                AddQuotaColumnCells(grid, i * 2, w, rateText);
             }
             return grid;
         }
 
-        private StackPanel BuildBareQuotaColumn(QuotaWindow win, string burnText) {
+        private double MeasureTextWidth(string text, double fontSize, FontWeight weight) {
+            if (String.IsNullOrEmpty(text)) return 0;
+            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var tf = new Typeface(SansFont, FontStyles.Normal, weight, FontStretches.Normal);
+            var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, fontSize, Brushes.Black, dpi);
+            return ft.WidthIncludingTrailingWhitespace;
+        }
+
+        private void AddQuotaColumnCells(Grid grid, int colIdx, QuotaWindow win, string burnText) {
             var remaining = win.RemainingPercent;
             var displayed = currentSettings.ShowRemaining ? remaining : win.UsedPercent;
-            var barFill = remaining <= 15 ? palette.Red : (remaining <= 45 ? palette.Orange : palette.Green);
-            var textFill = remaining <= 15 ? palette.RedText : (remaining <= 45 ? palette.OrangeText : palette.GreenText);
-
-            var stack = new StackPanel();
-            var top = new Grid();
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var usageColorHex = remaining <= 15 ? "#EF2929" : (remaining <= 45 ? "#ED9200" : "#16B84C");
+            var barFill = ThemePalette.BrushOf(usageColorHex);
+            var textFill = barFill;
 
             var labelSuffix = currentSettings.ShowRemaining ? L10n.T("lbl_remaining") : L10n.T("lbl_used");
             var winTitle = win.WindowMinutes > 0 ? L10n.WindowDuration(win.WindowMinutes) : win.Duration.Replace("窗口", "").Trim();
             var titleText = winTitle + " " + labelSuffix;
+            var pctText = displayed.ToString("0.#", CultureInfo.InvariantCulture) + "%";
+            var resetLineText = win.ResetAtUnix > 0 ? win.FormatResetText() : L10n.T("gantt_nodata");
+
+            var totalW = MeasureTextWidth(titleText, 11.5, FontWeights.Normal)
+                + MeasureTextWidth(resetLineText, 9.5, FontWeights.Normal)
+                + MeasureTextWidth(pctText, 13, FontWeights.Bold)
+                + 10.0;
+            var isWide = totalW > 192.0;
+
+            var headStack = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            var headGrid = new Grid();
+            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             var labelTb = new TextBlock {
                 Text = titleText,
                 FontFamily = SansFont,
-                FontSize = 11,
-                Foreground = palette.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center
+                FontSize = 11.5,
+                Foreground = palette.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Bottom
             };
-            Grid.SetColumn(labelTb, 0);
-            top.Children.Add(labelTb);
+
+            var resetTb = new TextBlock {
+                Text = resetLineText,
+                FontFamily = SansFont,
+                FontSize = 9.5,
+                Foreground = palette.TextMuted,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                TextWrapping = isWide ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                LineHeight = 12.5
+            };
 
             var pctTb = new TextBlock {
-                Text = displayed.ToString("0.#", CultureInfo.InvariantCulture) + "%",
+                Text = pctText,
                 FontFamily = SansFont,
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
                 Foreground = textFill,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(4, 0, 0, 0)
             };
-            Grid.SetColumn(pctTb, 1);
-            top.Children.Add(pctTb);
-            stack.Children.Add(top);
 
-            var trackGrid = new Grid { Height = 4, Margin = new Thickness(0, 4.5, 0, 4.5) };
+            if (!isWide) {
+                var leftInline = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+                leftInline.Children.Add(labelTb);
+                resetTb.Margin = new Thickness(4, 0, 0, 0.5);
+                leftInline.Children.Add(resetTb);
+                Grid.SetColumn(leftInline, 0);
+                headGrid.Children.Add(leftInline);
+                Grid.SetColumn(pctTb, 1);
+                headGrid.Children.Add(pctTb);
+                headStack.Children.Add(headGrid);
+            } else {
+                Grid.SetColumn(labelTb, 0);
+                headGrid.Children.Add(labelTb);
+                Grid.SetColumn(pctTb, 1);
+                headGrid.Children.Add(pctTb);
+                headStack.Children.Add(headGrid);
+                resetTb.Margin = new Thickness(0, 2, 0, 0);
+                headStack.Children.Add(resetTb);
+            }
+            Grid.SetRow(headStack, 0);
+            Grid.SetColumn(headStack, colIdx);
+            grid.Children.Add(headStack);
+
+            var trackGrid = new Grid { Height = 5, Margin = new Thickness(0, 6, 0, 6), VerticalAlignment = VerticalAlignment.Center };
             trackGrid.Children.Add(new Border {
                 Background = palette.TrackBg,
-                CornerRadius = new CornerRadius(2)
+                CornerRadius = new CornerRadius(3.5)
             });
 
             var pctRatio = Math.Min(1.0, Math.Max(0.0, displayed / 100.0));
@@ -1314,26 +1525,29 @@ namespace CodexDock {
                 fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - pctRatio), GridUnitType.Star) });
                 var bar = new Border {
                     Background = barFill,
-                    CornerRadius = new CornerRadius(2)
+                    CornerRadius = new CornerRadius(3.5)
                 };
                 Grid.SetColumn(bar, 0);
                 fillGrid.Children.Add(bar);
                 trackGrid.Children.Add(fillGrid);
             }
-            stack.Children.Add(trackGrid);
+            Grid.SetRow(trackGrid, 1);
+            Grid.SetColumn(trackGrid, colIdx);
+            grid.Children.Add(trackGrid);
 
-            var meta = win.FormatResetText();
-            if (!String.IsNullOrEmpty(burnText)) meta = meta + "  ·  " + burnText;
-            stack.Children.Add(new TextBlock {
-                Text = meta,
-                FontFamily = SansFont,
-                FontSize = 10,
-                Foreground = palette.TextMuted,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = meta
-            });
-
-            return stack;
+            if (!String.IsNullOrEmpty(burnText)) {
+                var infoTb = new TextBlock {
+                    Text = burnText,
+                    FontFamily = SansFont,
+                    FontSize = 10.5,
+                    Foreground = palette.TextMuted,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 14
+                };
+                Grid.SetRow(infoTb, 2);
+                Grid.SetColumn(infoTb, colIdx);
+                grid.Children.Add(infoTb);
+            }
         }
 
         private TextBlock BuildExtraTextLine(AccountQuota quota) {
@@ -1363,7 +1577,24 @@ namespace CodexDock {
             internal QuotaWindow Window;
             internal string KindLabel;
             internal bool IsWeekly;
+            internal bool IsPrimaryWindow;
+            internal bool IsManual;
+            internal long ManualEntryId;
             internal DateTime LocalTime;
+        }
+
+        private static string EventKindName(int kind, bool manual) {
+            if (kind == 4) return L10n.T("kind_early");
+            string baseName;
+            if (kind == 0) baseName = L10n.T("kind_auto");
+            else if (kind == 1) baseName = L10n.T("kind_granted");
+            else if (kind == 2) baseName = L10n.T("kind_used");
+            else baseName = L10n.T("kind_expires");
+            return manual ? (baseName + " ✎") : baseName;
+        }
+
+        private string FormatEventTip(ResetEventItem ev) {
+            return ShortAccountLabel(ev.Item) + " · " + ev.KindLabel + " · " + ev.LocalTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         }
 
         private ScrollViewer BuildVisualizationView() {
@@ -1373,6 +1604,7 @@ namespace CodexDock {
                 MaxHeight = Math.Max(360, maxWorkingDip - 110),
                 Padding = new Thickness(16, 10, 16, 14)
             };
+            sv.ScrollChanged += (s, e) => HideHoverHint();
             var stack = new StackPanel();
 
             // Account filter as clean flat underline/text tabs (NO ovals!)
@@ -1873,58 +2105,148 @@ namespace CodexDock {
             var stack = new StackPanel();
 
             var events = new List<ResetEventItem>();
+            var itemMap = new Dictionary<string, AccountViewItem>(StringComparer.Ordinal);
+            foreach (var item in currentItems) itemMap[item.Account.Key] = item;
+
             foreach (var item in currentItems) {
                 if (!String.IsNullOrEmpty(selectedVizAccountKey) && item.Account.Key != selectedVizAccountKey) continue;
-                if (item.Quota == null) continue;
-                foreach (var w in item.Quota.Windows) {
-                    if (w.ResetAtUnix <= 0) continue;
-                    var dt = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(w.ResetAtUnix).ToLocalTime();
-                    var isWeekly = w.Kind == "secondary" || w.WindowMinutes > 360;
-                    events.Add(new ResetEventItem {
-                        Item = item,
-                        Window = w,
-                        KindLabel = isWeekly ? L10n.T("cal_weekly") : L10n.T("cal_5h"),
-                        IsWeekly = isWeekly,
-                        LocalTime = dt
-                    });
+                var key = item.Account.Key;
+
+                // 1. Live window resets (5h / 7d)
+                if (item.Quota != null) {
+                    foreach (var w in item.Quota.Windows) {
+                        if (w.ResetAtUnix <= 0) continue;
+                        var dt = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(w.ResetAtUnix).ToLocalTime();
+                        var isWeekly = w.Kind == "secondary" || w.WindowMinutes > 360;
+                        events.Add(new ResetEventItem {
+                            Item = item,
+                            Window = w,
+                            KindLabel = isWeekly ? L10n.T("cal_weekly") : L10n.T("cal_5h"),
+                            IsWeekly = isWeekly,
+                            IsPrimaryWindow = !isWeekly,
+                            LocalTime = dt
+                        });
+                    }
+                }
+
+                // 2. Confirmed reset credit card history (granted / used / expires)
+                List<ResetCreditRecord> recs;
+                if (currentCreditRecords.TryGetValue(key, out recs) && recs != null) {
+                    var availCards = item.Quota != null && item.Quota.ResetCards.HasValue ? item.Quota.ResetCards.Value : 0;
+                    foreach (var rec in recs) {
+                        if (rec.GrantedAtUnix > 0) {
+                            events.Add(new ResetEventItem {
+                                Item = item,
+                                KindLabel = EventKindName(1, false),
+                                IsWeekly = true,
+                                LocalTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(rec.GrantedAtUnix).ToLocalTime()
+                            });
+                        }
+                        if (rec.UsedAtUnix > 0) {
+                            events.Add(new ResetEventItem {
+                                Item = item,
+                                KindLabel = EventKindName(2, false),
+                                IsWeekly = true,
+                                LocalTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(rec.UsedAtUnix).ToLocalTime()
+                            });
+                        } else if (!String.Equals(rec.Status, "redeemed", StringComparison.OrdinalIgnoreCase) && availCards > 0 && rec.ExpiresAtUnix > 0) {
+                            events.Add(new ResetEventItem {
+                                Item = item,
+                                KindLabel = EventKindName(3, false),
+                                IsWeekly = true,
+                                LocalTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(rec.ExpiresAtUnix).ToLocalTime()
+                            });
+                        }
+                    }
+                }
+
+                // 3. Observed early recoveries (separate from confirmed cards)
+                List<long> obsList;
+                if (currentEarlyObservations.TryGetValue(key, out obsList) && obsList != null) {
+                    foreach (var obsTs in obsList) {
+                        if (obsTs <= 0) continue;
+                        events.Add(new ResetEventItem {
+                            Item = item,
+                            KindLabel = EventKindName(4, false),
+                            IsWeekly = true,
+                            LocalTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(obsTs).ToLocalTime()
+                        });
+                    }
                 }
             }
+
+            // 4. Manual logged reset entries
+            foreach (var me in currentManualResets) {
+                if (!String.IsNullOrEmpty(selectedVizAccountKey) && me.AccountKey != selectedVizAccountKey) continue;
+                AccountViewItem ownerItem;
+                if (!itemMap.TryGetValue(me.AccountKey, out ownerItem)) continue;
+                events.Add(new ResetEventItem {
+                    Item = ownerItem,
+                    KindLabel = EventKindName(me.Kind, true),
+                    IsWeekly = true,
+                    IsManual = true,
+                    ManualEntryId = me.Id,
+                    LocalTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(me.TimestampUnix).ToLocalTime()
+                });
+            }
             events = events.OrderBy(ev => ev.LocalTime).ToList();
+
+            var filteredItems = currentItems.Where(it => String.IsNullOrEmpty(selectedVizAccountKey) || it.Account.Key == selectedVizAccountKey).ToList();
+            string cardCountText = "—";
+            if (filteredItems.Count > 0 && filteredItems.All(it => it.Quota != null && it.Quota.ResetCards.HasValue)) {
+                cardCountText = filteredItems.Sum(it => it.Quota.ResetCards.Value).ToString(CultureInfo.InvariantCulture);
+            }
 
             var head = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            var headLeft = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
             var title = new TextBlock {
                 FontFamily = SansFont,
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = palette.TextPrimary,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 7, 0)
             };
-            Grid.SetColumn(title, 0);
-            head.Children.Add(title);
+            headLeft.Children.Add(title);
+
+            if (currentItems.Count > 0) {
+                var logBtn = CreateFlatButton(L10n.T("btn_log_reset"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 10.5, new Thickness(7, 2, 7, 2));
+                logBtn.Margin = new Thickness(0, 0, 7, 0);
+                logBtn.VerticalAlignment = VerticalAlignment.Center;
+                logBtn.Click += (s, e) => ShowLogResetDialog();
+                headLeft.Children.Add(logBtn);
+
+                headLeft.Children.Add(new TextBlock {
+                    Text = L10n.T("cal_cards") + " · " + cardCountText,
+                    FontFamily = SansFont,
+                    FontSize = 10.5,
+                    Foreground = palette.TextMuted,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            Grid.SetColumn(headLeft, 0);
+            head.Children.Add(headLeft);
 
             var bodyHost = new Border { ClipToBounds = true };
             Action<int> updateCalendarView = null;
 
             var nav = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var prevBtn = CreateFlatButton("‹", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextSecondary, 14, new Thickness(6, 0, 6, 2));
-            prevBtn.Margin = new Thickness(0, 0, 2, 0);
-            prevBtn.Click += (s, e) => { calendarMonth = calendarMonth.AddMonths(-1); updateCalendarView(-1); };
+            var prevBtn = CreateFlatButton("‹", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextSecondary, 14, new Thickness(5, 0, 5, 2));
+            prevBtn.Click += (s, e) => { calendarMonth = calendarMonth.AddMonths(-1); selectedCalendarDate = null; updateCalendarView(-1); };
 
-            var todayBtn = CreateFlatButton(L10n.T("cal_today"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 10.5, new Thickness(8, 2.5, 8, 2.5));
-            todayBtn.Margin = new Thickness(0, 0, 2, 0);
-            todayBtn.Click += (s, e) => {
+            var todayBtn = CreateTodayIconButton(() => {
                 var targetMonth = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
                 var dir = targetMonth > calendarMonth ? 1 : (targetMonth < calendarMonth ? -1 : 0);
                 calendarMonth = targetMonth;
-                selectedCalendarDate = DateTime.Now.Date;
+                selectedCalendarDate = null;
                 updateCalendarView(dir);
-            };
+            });
 
-            var nextBtn = CreateFlatButton("›", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextSecondary, 14, new Thickness(6, 0, 6, 2));
-            nextBtn.Click += (s, e) => { calendarMonth = calendarMonth.AddMonths(1); updateCalendarView(1); };
+            var nextBtn = CreateFlatButton("›", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextSecondary, 14, new Thickness(5, 0, 5, 2));
+            nextBtn.Click += (s, e) => { calendarMonth = calendarMonth.AddMonths(1); selectedCalendarDate = null; updateCalendarView(1); };
 
             nav.Children.Add(prevBtn);
             nav.Children.Add(todayBtn);
@@ -2029,7 +2351,7 @@ namespace CodexDock {
                     };
                     cellHost.Children.Add(numCircle);
 
-                    var tipLines = dayEvents.Select(ev => ShortAccountLabel(ev.Item) + " · " + ev.KindLabel + " " + ev.LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture)).ToArray();
+                    var tipLines = dayEvents.Select(FormatEventTip).ToArray();
                     var dayBtn = new Button {
                         Content = cellHost,
                         Width = 28,
@@ -2038,9 +2360,12 @@ namespace CodexDock {
                         BorderThickness = new Thickness(0),
                         Padding = new Thickness(0),
                         Cursor = Cursors.Hand,
-                        FocusVisualStyle = null,
-                        ToolTip = tipLines.Length > 0 ? String.Join("\n", tipLines) : null
+                        FocusVisualStyle = null
                     };
+                    if (tipLines.Length > 0) {
+                        var capturedDayTip = String.Join("\n", tipLines);
+                        AttachHoverHint(dayBtn, () => capturedDayTip, false);
+                    }
                     var tpl = new ControlTemplate(typeof(Button));
                     var bd = new FrameworkElementFactory(typeof(Border), "bd");
                     bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
@@ -2071,7 +2396,7 @@ namespace CodexDock {
                 // Reset timeline list
                 var shownEvents = selectedCalendarDate.HasValue
                     ? events.Where(ev => ev.LocalTime.Date == selectedCalendarDate.Value).ToList()
-                    : events;
+                    : events.Where(ev => ev.LocalTime.Date >= todayDate).ToList();
 
                 var listHeader = selectedCalendarDate.HasValue
                     ? L10n.F("cal_day_list", L10n.LangCode == "en"
@@ -2100,12 +2425,13 @@ namespace CodexDock {
                         er.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                         er.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         er.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        er.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                         var dot = new Ellipse {
                             Width = 6.5, Height = 6.5,
-                            Fill = ev.IsWeekly ? (Brush)new SolidColorBrush(ev.Item.AccentColor) : Brushes.Transparent,
+                            Fill = ev.IsPrimaryWindow ? Brushes.Transparent : (Brush)new SolidColorBrush(ev.Item.AccentColor),
                             Stroke = new SolidColorBrush(ev.Item.AccentColor),
-                            StrokeThickness = ev.IsWeekly ? 0 : 1.5,
+                            StrokeThickness = ev.IsPrimaryWindow ? 1.5 : 0,
                             Margin = new Thickness(0, 0, 7, 0),
                             VerticalAlignment = VerticalAlignment.Center
                         };
@@ -2116,18 +2442,30 @@ namespace CodexDock {
                             FontFamily = SansFont,
                             FontSize = 11,
                             Foreground = palette.TextPrimary,
-                            TextTrimming = TextTrimming.CharacterEllipsis
+                            TextWrapping = TextWrapping.Wrap
                         };
                         Grid.SetColumn(nameTxt, 1); er.Children.Add(nameTxt);
 
                         var dayPrefix = ev.LocalTime.Date == todayDate ? L10n.T("day_today") : (ev.LocalTime.Date == todayDate.AddDays(1) ? L10n.T("day_tomorrow") : ev.LocalTime.ToString("MM-dd ", CultureInfo.InvariantCulture));
+                        var cdSuffix = ev.Window != null ? (" (" + ev.Window.FormatShortCountdown() + ")") : "";
                         var timeTxt = new TextBlock {
-                            Text = dayPrefix + ev.LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture) + " (" + ev.Window.FormatShortCountdown() + ")",
+                            Text = dayPrefix + ev.LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture) + cdSuffix,
                             FontFamily = SansFont,
                             FontSize = 10.5,
-                            Foreground = palette.TextSecondary
+                            Foreground = palette.TextSecondary,
+                            VerticalAlignment = VerticalAlignment.Center
                         };
                         Grid.SetColumn(timeTxt, 2); er.Children.Add(timeTxt);
+
+                        if (ev.IsManual) {
+                            var entryId = ev.ManualEntryId;
+                            var delBtn = CreateFlatButton("×", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextMuted, 12, new Thickness(4, 0, 4, 1));
+                            delBtn.Margin = new Thickness(4, 0, 0, 0);
+                            delBtn.Click += (s, e) => {
+                                if (DeleteManualResetRequested != null) DeleteManualResetRequested(entryId);
+                            };
+                            Grid.SetColumn(delBtn, 3); er.Children.Add(delBtn);
+                        }
 
                         inner.Children.Add(er);
                     }
@@ -2141,6 +2479,341 @@ namespace CodexDock {
 
             updateCalendarView(0);
             return stack;
+        }
+
+        private Button CreateTodayIconButton(Action onClick) {
+            var iconCanvas = new Canvas { Width = 15, Height = 15 };
+            iconCanvas.Children.Add(new System.Windows.Shapes.Path {
+                Data = Geometry.Parse("M 2,3.5 H 13 A 1.5,1.5 0 0 1 14.5,5 V 12.5 A 1.5,1.5 0 0 1 13,14 H 2 A 1.5,1.5 0 0 1 0.5,12.5 V 5 A 1.5,1.5 0 0 1 2,3.5 Z"),
+                Stroke = palette.TextPrimary,
+                StrokeThickness = 1.25
+            });
+            iconCanvas.Children.Add(new System.Windows.Shapes.Path {
+                Data = Geometry.Parse("M 4.5,1.5 V 4 M 10.5,1.5 V 4 M 0.5,6.5 H 14.5"),
+                Stroke = palette.TextPrimary,
+                StrokeThickness = 1.25,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            });
+            var dot = new Ellipse { Width = 3.2, Height = 3.2, Fill = palette.TextPrimary };
+            Canvas.SetLeft(dot, 5.9);
+            Canvas.SetTop(dot, 8.7);
+            iconCanvas.Children.Add(dot);
+
+            var btn = new Button {
+                Content = iconCanvas,
+                Width = 24,
+                Height = 22,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                Margin = new Thickness(1, 0, 1, 0),
+                Cursor = Cursors.Hand,
+                FocusVisualStyle = null
+            };
+            AttachHoverHint(btn, () => L10n.T("cal_go_today"), false);
+            var tpl = new ControlTemplate(typeof(Button));
+            var bd = new FrameworkElementFactory(typeof(Border), "bd");
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, palette.HoverGhostBg, "bd"));
+            tpl.Triggers.Add(hover);
+            btn.Template = tpl;
+            btn.Click += (s, e) => onClick();
+            return btn;
+        }
+
+        private void ShowLogResetDialog() {
+            if (currentItems.Count == 0) return;
+            modalOpen = true;
+            palette = ThemePalette.Create(currentSettings.Theme);
+            var card = CreateOverlayCard(L10n.T("dlg_log_title"));
+
+            var selectedIdx = 0;
+            var defaultKey = !String.IsNullOrEmpty(selectedVizAccountKey)
+                ? selectedVizAccountKey
+                : (currentItems.FirstOrDefault(x => x.Active) ?? currentItems[0]).Account.Key;
+            var foundIdx = currentItems.FindIndex(x => x.Account.Key == defaultKey);
+            if (foundIdx >= 0) selectedIdx = foundIdx;
+
+            var selectedKind = 0;
+            var kindNames = new[] { L10n.T("kind_auto"), L10n.T("kind_granted"), L10n.T("kind_used"), L10n.T("kind_expires") };
+
+            var nowLocal = DateTime.Now;
+            var chosenDate = (selectedCalendarDate ?? nowLocal.Date).Date;
+            var pickerMonth = new DateTime(chosenDate.Year, chosenDate.Month, 1);
+
+            // Account Selector
+            card.Children.Add(new TextBlock {
+                Text = L10n.T("lbl_account"),
+                FontFamily = SansFont, FontSize = 11, FontWeight = FontWeights.Medium,
+                Foreground = palette.TextMuted, Margin = new Thickness(0, 12, 0, 4)
+            });
+            var accListPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
+            var accLabel = new TextBlock { FontFamily = SansFont, FontSize = 12, Foreground = palette.TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis };
+            Action updateAccBtn = () => {
+                var it = currentItems[selectedIdx];
+                accLabel.Text = ShortAccountLabel(it) + " · " + it.Account.Email;
+            };
+            updateAccBtn();
+            var accBtn = BuildDialogPickerButton(accLabel, () => {
+                accListPanel.Visibility = accListPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            });
+            card.Children.Add(accBtn);
+            for (var i = 0; i < currentItems.Count; i++) {
+                var capI = i;
+                var it = currentItems[i];
+                var optBtn = CreateFlatButton(ShortAccountLabel(it) + " · " + it.Account.Email, palette.SubtleSurface, palette.HoverGhostBg, Brushes.Transparent, palette.TextPrimary, 11.5, new Thickness(10, 5, 10, 5));
+                optBtn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                optBtn.Margin = new Thickness(0, 2, 0, 0);
+                optBtn.Click += (s, e) => { selectedIdx = capI; updateAccBtn(); accListPanel.Visibility = Visibility.Collapsed; };
+                accListPanel.Children.Add(optBtn);
+            }
+            card.Children.Add(accListPanel);
+
+            // Kind Selector
+            card.Children.Add(new TextBlock {
+                Text = L10n.T("lbl_event_type"),
+                FontFamily = SansFont, FontSize = 11, FontWeight = FontWeights.Medium,
+                Foreground = palette.TextMuted, Margin = new Thickness(0, 10, 0, 4)
+            });
+            var kindListPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
+            var kindLabel = new TextBlock { Text = kindNames[selectedKind], FontFamily = SansFont, FontSize = 12, Foreground = palette.TextPrimary };
+            var kindBtn = BuildDialogPickerButton(kindLabel, () => {
+                kindListPanel.Visibility = kindListPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            });
+            card.Children.Add(kindBtn);
+            for (var k = 0; k < kindNames.Length; k++) {
+                var capK = k;
+                var optBtn = CreateFlatButton(kindNames[k], palette.SubtleSurface, palette.HoverGhostBg, Brushes.Transparent, palette.TextPrimary, 11.5, new Thickness(10, 5, 10, 5));
+                optBtn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                optBtn.Margin = new Thickness(0, 2, 0, 0);
+                optBtn.Click += (s, e) => { selectedKind = capK; kindLabel.Text = kindNames[capK]; kindListPanel.Visibility = Visibility.Collapsed; };
+                kindListPanel.Children.Add(optBtn);
+            }
+            card.Children.Add(kindListPanel);
+
+            // Centered Date & Time Stamp Bar + Inline Mini Day Picker
+            card.Children.Add(new TextBlock {
+                Text = L10n.T("lbl_event_time"),
+                FontFamily = SansFont, FontSize = 11, FontWeight = FontWeights.Medium,
+                Foreground = palette.TextMuted, Margin = new Thickness(0, 10, 0, 5)
+            });
+
+            var dayToggleBtn = CreateFlatButton(chosenDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextPrimary, 13, new Thickness(8, 5, 8, 5));
+            dayToggleBtn.FontWeight = FontWeights.Medium;
+
+            var timeBox = new TextBox {
+                Text = nowLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
+                MaxLength = 5,
+                Width = 54,
+                FontFamily = SansFont,
+                FontSize = 13,
+                FontWeight = FontWeights.Medium,
+                Foreground = palette.TextPrimary,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                TextAlignment = TextAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+
+            var stampContent = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            stampContent.Children.Add(dayToggleBtn);
+            stampContent.Children.Add(new TextBlock { Text = "·", Foreground = palette.TextMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) });
+            stampContent.Children.Add(timeBox);
+
+            var stampBar = new Border {
+                Background = palette.BtnBg,
+                BorderBrush = palette.BtnBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Height = 34,
+                Padding = new Thickness(8, 0, 8, 0),
+                Child = stampContent
+            };
+            card.Children.Add(stampBar);
+
+            var dayPickerHost = new Border {
+                MaxWidth = 264,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0),
+                Padding = new Thickness(8),
+                Background = palette.BtnBg,
+                BorderBrush = palette.BtnBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Visibility = Visibility.Collapsed
+            };
+
+            Action renderInlineDays = null;
+            renderInlineDays = () => {
+                var dpStack = new StackPanel();
+                var dpHead = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+                dpHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                dpHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                dpHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dpPrev = CreateFlatButton("‹", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextSecondary, 13, new Thickness(6, 0, 6, 2));
+                dpPrev.Click += (s, e) => { pickerMonth = pickerMonth.AddMonths(-1); renderInlineDays(); };
+                Grid.SetColumn(dpPrev, 0); dpHead.Children.Add(dpPrev);
+
+                var mTitle = L10n.LangCode == "en"
+                    ? pickerMonth.ToString("MMMM yyyy", CultureInfo.InvariantCulture)
+                    : pickerMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+                var dpTitle = new TextBlock {
+                    Text = mTitle, FontFamily = SansFont, FontSize = 12, FontWeight = FontWeights.SemiBold,
+                    Foreground = palette.TextPrimary, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(dpTitle, 1); dpHead.Children.Add(dpTitle);
+
+                var dpNext = CreateFlatButton("›", Brushes.Transparent, palette.HoverGhostBg, Brushes.Transparent, palette.TextSecondary, 13, new Thickness(6, 0, 6, 2));
+                dpNext.Click += (s, e) => { pickerMonth = pickerMonth.AddMonths(1); renderInlineDays(); };
+                Grid.SetColumn(dpNext, 2); dpHead.Children.Add(dpNext);
+                dpStack.Children.Add(dpHead);
+
+                var dpGrid = new Grid();
+                for (var c = 0; c < 7; c++) dpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+                dpGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var wds = L10n.T("cal_weekdays").Split(',');
+                for (var c = 0; c < 7; c++) {
+                    var wdTb = new TextBlock {
+                        Text = wds[c], FontFamily = SansFont, FontSize = 10, Foreground = palette.TextMuted,
+                        HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4)
+                    };
+                    Grid.SetRow(wdTb, 0); Grid.SetColumn(wdTb, c); dpGrid.Children.Add(wdTb);
+                }
+
+                var dim = DateTime.DaysInMonth(pickerMonth.Year, pickerMonth.Month);
+                var dow = (int)pickerMonth.DayOfWeek;
+                var rowsCount = (int)Math.Ceiling((dow + dim) / 7.0);
+                for (var r = 0; r < rowsCount; r++) dpGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26) });
+
+                for (var day = 1; day <= dim; day++) {
+                    var dtVal = new DateTime(pickerMonth.Year, pickerMonth.Month, day);
+                    var idx = dow + day - 1;
+                    var isSel = dtVal == chosenDate;
+                    var btn = CreateFlatButton(day.ToString(CultureInfo.InvariantCulture),
+                        isSel ? ThemePalette.BrushOf("#087CF5") : Brushes.Transparent,
+                        isSel ? ThemePalette.BrushOf("#087CF5") : palette.HoverGhostBg,
+                        Brushes.Transparent,
+                        isSel ? Brushes.White : palette.TextPrimary,
+                        11.5, new Thickness(0));
+                    btn.Width = 28; btn.Height = 24;
+                    btn.Click += (s, e) => {
+                        chosenDate = dtVal;
+                        dayToggleBtn.Content = dtVal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        dayPickerHost.Visibility = Visibility.Collapsed;
+                    };
+                    Grid.SetRow(btn, 1 + idx / 7);
+                    Grid.SetColumn(btn, idx % 7);
+                    dpGrid.Children.Add(btn);
+                }
+                dpStack.Children.Add(dpGrid);
+                dayPickerHost.Child = dpStack;
+            };
+
+            dayToggleBtn.Click += (s, e) => {
+                if (dayPickerHost.Visibility == Visibility.Visible) {
+                    dayPickerHost.Visibility = Visibility.Collapsed;
+                } else {
+                    pickerMonth = new DateTime(chosenDate.Year, chosenDate.Month, 1);
+                    renderInlineDays();
+                    dayPickerHost.Visibility = Visibility.Visible;
+                }
+            };
+            card.Children.Add(dayPickerHost);
+
+            var errTb = new TextBlock {
+                Text = "", FontFamily = SansFont, FontSize = 11, Foreground = palette.RedText,
+                Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed
+            };
+            card.Children.Add(errTb);
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+            var cancelBtn = CreateFlatButton(L10n.T("btn_cancel"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 12, new Thickness(13, 6, 13, 6));
+            cancelBtn.Margin = new Thickness(0, 0, 8, 0);
+            cancelBtn.Click += (s, e) => CloseOverlay();
+
+            var saveBtn = CreateFlatButton(L10n.T("btn_save"), ThemePalette.BrushOf("#087CF5"), ThemePalette.BrushOf("#006AE0"), Brushes.Transparent, Brushes.White, 12, new Thickness(15, 6, 15, 6));
+            saveBtn.FontWeight = FontWeights.SemiBold;
+            saveBtn.Click += (s, e) => {
+                var txt = (timeBox.Text ?? "").Trim();
+                int hh = 0, mm = 0;
+                var parts = txt.Split(':');
+                var valid = parts.Length == 2 && parts[0].Length == 2 && parts[1].Length == 2
+                    && Int32.TryParse(parts[0], out hh) && Int32.TryParse(parts[1], out mm)
+                    && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
+                if (!valid) {
+                    errTb.Text = L10n.T("time_invalid");
+                    errTb.Visibility = Visibility.Visible;
+                    return;
+                }
+                var localDt = new DateTime(chosenDate.Year, chosenDate.Month, chosenDate.Day, hh, mm, 0, DateTimeKind.Local);
+                var unix = (long)(localDt.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                var accountKey = currentItems[selectedIdx].Account.Key;
+                calendarMonth = new DateTime(chosenDate.Year, chosenDate.Month, 1);
+                selectedCalendarDate = chosenDate;
+                CloseOverlay();
+                if (AddManualResetRequested != null) AddManualResetRequested(accountKey, selectedKind, unix);
+            };
+
+            actions.Children.Add(cancelBtn);
+            actions.Children.Add(saveBtn);
+            card.Children.Add(actions);
+
+            ShowOverlayCard(card);
+        }
+
+        private Button BuildDialogPickerButton(TextBlock label, Action onClick) {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            label.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(label, 0);
+            g.Children.Add(label);
+            var chev = new System.Windows.Shapes.Path {
+                Data = Geometry.Parse("M 1,2 L 4.5,5.5 L 8,2"),
+                Stroke = palette.TextMuted,
+                StrokeThickness = 1.4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            Grid.SetColumn(chev, 1);
+            g.Children.Add(chev);
+
+            var btn = new Button {
+                Content = g,
+                Background = palette.BtnBg,
+                BorderBrush = palette.BtnBorder,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 7, 10, 7),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Cursor = Cursors.Hand,
+                FocusVisualStyle = null
+            };
+            var tpl = new ControlTemplate(typeof(Button));
+            var bd = new FrameworkElementFactory(typeof(Border), "bd");
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            bd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, palette.BtnHover, "bd"));
+            tpl.Triggers.Add(hover);
+            btn.Template = tpl;
+            btn.Click += (s, e) => onClick();
+            return btn;
         }
 
         // 24-hour reset clock canvas synchronized with macOS clock-calendar view
@@ -2189,13 +2862,14 @@ namespace CodexDock {
             AddClockNumeral(canvas, "12", cx - 7, 126.5);
             AddClockNumeral(canvas, "18", 1.5, cy - 6.5);
 
-            // Orbit arcs / spokes & event dots (up to 6 upcoming events)
-            for (var i = 0; i < shown.Count && i < 6; i++) {
+            // Orbit arcs / spokes & event dots across 4 concentric tracks
+            for (var i = 0; i < shown.Count; i++) {
                 var ev = shown[i];
                 var eh = ev.LocalTime.Hour + ev.LocalTime.Minute / 60.0;
-                var r = 45.0 - (i % 3) * 6.0;
+                var r = 45.0 - (i % 4) * 6.0;
                 var col = ev.Item.AccentColor;
                 var mp = ClockPoint(cx, cy, r, eh);
+                var tip = FormatEventTip(ev);
 
                 if (isToday) {
                     var diff = (eh - nowHr + 24.0) % 24.0;
@@ -2206,6 +2880,12 @@ namespace CodexDock {
                             Canvas.SetLeft(fullArc, cx - r);
                             Canvas.SetTop(fullArc, cy - r);
                             canvas.Children.Add(fullArc);
+
+                            var hitArc = new Ellipse { Width = r * 2, Height = r * 2, Stroke = Brushes.Transparent, StrokeThickness = 8.0, Cursor = Cursors.Help };
+                            Canvas.SetLeft(hitArc, cx - r);
+                            Canvas.SetTop(hitArc, cy - r);
+                            AttachHoverHint(hitArc, () => tip, false);
+                            canvas.Children.Add(hitArc);
                         } else {
                             var geom = CreateClockwiseArcGeometry(cx, cy, r, HourToDeg(nowHr), HourToDeg(eh));
                             canvas.Children.Add(new System.Windows.Shapes.Path {
@@ -2215,6 +2895,14 @@ namespace CodexDock {
                                 StrokeStartLineCap = PenLineCap.Round,
                                 StrokeEndLineCap = PenLineCap.Round
                             });
+                            var hitArcPath = new System.Windows.Shapes.Path {
+                                Data = geom,
+                                Stroke = Brushes.Transparent,
+                                StrokeThickness = 8.0,
+                                Cursor = Cursors.Help
+                            };
+                            AttachHoverHint(hitArcPath, () => tip, false);
+                            canvas.Children.Add(hitArcPath);
                         }
                     }
                 } else {
@@ -2223,20 +2911,44 @@ namespace CodexDock {
                         Stroke = new SolidColorBrush(Color.FromArgb(72, col.R, col.G, col.B)),
                         StrokeThickness = 1.4
                     });
+                    var hitSpoke = new Line {
+                        X1 = cx, Y1 = cy, X2 = mp.X, Y2 = mp.Y,
+                        Stroke = Brushes.Transparent,
+                        StrokeThickness = 7.0,
+                        Cursor = Cursors.Help
+                    };
+                    AttachHoverHint(hitSpoke, () => tip, false);
+                    canvas.Children.Add(hitSpoke);
                 }
 
-                var dotSz = ev.IsWeekly ? 7.2 : 6.8;
+                var evHit = new Ellipse { Width = 12, Height = 12, Fill = Brushes.Transparent, Cursor = Cursors.Help };
+                Canvas.SetLeft(evHit, mp.X - 6.0);
+                Canvas.SetTop(evHit, mp.Y - 6.0);
+
+                var dotSz = ev.IsPrimaryWindow ? 6.8 : 7.2;
                 var evDot = new Ellipse {
                     Width = dotSz,
                     Height = dotSz,
-                    Fill = ev.IsWeekly ? (Brush)new SolidColorBrush(col) : palette.ShellBg,
-                    Stroke = ev.IsWeekly ? null : new SolidColorBrush(col),
-                    StrokeThickness = ev.IsWeekly ? 0 : 1.8,
-                    ToolTip = ShortAccountLabel(ev.Item) + " · " + ev.KindLabel + " " + ev.LocalTime.ToString("HH:mm", CultureInfo.InvariantCulture)
+                    Fill = ev.IsPrimaryWindow ? palette.ShellBg : (Brush)new SolidColorBrush(col),
+                    Stroke = ev.IsPrimaryWindow ? new SolidColorBrush(col) : null,
+                    StrokeThickness = ev.IsPrimaryWindow ? 1.8 : 0,
+                    IsHitTestVisible = false
                 };
                 Canvas.SetLeft(evDot, mp.X - dotSz / 2.0);
                 Canvas.SetTop(evDot, mp.Y - dotSz / 2.0);
+
+                evHit.MouseEnter += (s, e) => {
+                    evDot.RenderTransform = new ScaleTransform(1.28, 1.28, dotSz / 2.0, dotSz / 2.0);
+                    ShowHoverHint(tip, e.GetPosition(rootHost), false);
+                };
+                evHit.MouseMove += (s, e) => ShowHoverHint(tip, e.GetPosition(rootHost), false);
+                evHit.MouseLeave += (s, e) => {
+                    evDot.RenderTransform = Transform.Identity;
+                    HideHoverHint();
+                };
+
                 canvas.Children.Add(evDot);
+                canvas.Children.Add(evHit);
             }
 
             // Current-time radial hand when viewing today
@@ -2471,7 +3183,7 @@ namespace CodexDock {
             wrap.Children.Add(new Border { Height = 1, Background = palette.Divider });
 
             var footer = new Border {
-                Padding = new Thickness(16, 10, 16, 12)
+                Padding = new Thickness(12, 10, 12, 12)
             };
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2480,25 +3192,27 @@ namespace CodexDock {
 
             var leftBtns = new StackPanel { Orientation = Orientation.Horizontal };
             var hasActive = currentItems.Any(x => x.Active);
-            var saveBtn = CreateFlatButton(L10n.T("btn_save_cur"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11.5, new Thickness(11, 5.5, 11, 5.5));
-            saveBtn.Margin = new Thickness(0, 0, 7, 0);
+            var saveBtn = CreateFlatButton(L10n.T("btn_save_cur"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11.5, new Thickness(8, 5.5, 8, 5.5));
+            saveBtn.Margin = new Thickness(0, 0, 5, 0);
             saveBtn.IsEnabled = hasActive && !busy;
             saveBtn.Click += (s, e) => {
                 if (SaveCurrentRequested != null) SaveCurrentRequested();
             };
 
-            var importBtn = CreateFlatButton(L10n.T("btn_import"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11.5, new Thickness(11, 5.5, 11, 5.5));
+            var importBtn = CreateFlatButton(L10n.T("btn_import"), palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11.5, new Thickness(8, 5.5, 8, 5.5));
+            importBtn.Margin = new Thickness(0, 0, 5, 0);
             importBtn.IsEnabled = !busy;
             importBtn.Click += (s, e) => {
                 if (ImportFileRequested != null) ImportFileRequested();
             };
             leftBtns.Children.Add(saveBtn);
             leftBtns.Children.Add(importBtn);
+            leftBtns.Children.Add(BuildFooterHelpIcon());
             Grid.SetColumn(leftBtns, 0);
             g.Children.Add(leftBtns);
 
             var addFg = palette.IsDark ? ThemePalette.BrushOf("#18181B") : Brushes.White;
-            var addBtn = CreateFlatButton(L10n.T("btn_add"), palette.Accent, palette.AccentHover, palette.Accent, addFg, 11.5, new Thickness(14, 5.5, 14, 5.5));
+            var addBtn = CreateFlatButton(L10n.T("btn_add"), palette.Accent, palette.AccentHover, palette.Accent, addFg, 11.5, new Thickness(10, 5.5, 10, 5.5));
             addBtn.FontWeight = FontWeights.SemiBold;
             addBtn.IsEnabled = !busy;
             addBtn.Click += (s, e) => {
@@ -2510,6 +3224,35 @@ namespace CodexDock {
             footer.Child = g;
             wrap.Children.Add(footer);
             return wrap;
+        }
+
+        private UIElement BuildFooterHelpIcon() {
+            var infoBadge = new Border {
+                Width = 13,
+                Height = 13,
+                CornerRadius = new CornerRadius(6.5),
+                BorderBrush = palette.TextMuted,
+                BorderThickness = new Thickness(1),
+                Background = Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Help,
+                Opacity = 0.7,
+                Margin = new Thickness(0, 0, 2, 0),
+                Child = new TextBlock {
+                    Text = "i",
+                    FontFamily = new FontFamily("Georgia"),
+                    FontSize = 9,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = palette.TextMuted,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, -0.5, 0, 0)
+                }
+            };
+            AttachHoverHint(infoBadge, () => "HELP", true);
+            infoBadge.MouseEnter += (s, e) => { infoBadge.Opacity = 1.0; infoBadge.BorderBrush = ThemePalette.BrushOf("#1684FA"); };
+            infoBadge.MouseLeave += (s, e) => { infoBadge.Opacity = 0.7; infoBadge.BorderBrush = palette.TextMuted; };
+            return infoBadge;
         }
 
         private ScrollViewer BuildSettingsView() {
@@ -2632,26 +3375,35 @@ namespace CodexDock {
             aboutTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             aboutTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            var hasAutoNew = GithubUpdater.IsNewerVersion(latestReleaseVersion, AppMeta.Version);
+            var effHasNew = updateHasNew || hasAutoNew;
+
             var verLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
             verLeft.Children.Add(new TextBlock {
-                Text = L10n.F("lbl_version", AppMeta.Version),
+                Text = L10n.F("lbl_win_ver", AppMeta.Version),
                 FontFamily = SansFont,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = palette.TextPrimary
             });
             var effRepo = !String.IsNullOrWhiteSpace(currentSettings.RepoUrl) ? currentSettings.RepoUrl : AppMeta.DefaultRepoUrl;
-            var repoDisplay = !String.IsNullOrWhiteSpace(effRepo)
-                ? effRepo.Replace("https://", "").Replace("http://", "")
-                : L10n.T("repo_unset");
+            var repoDisplay = !String.IsNullOrEmpty(updateStatusMsg)
+                ? updateStatusMsg
+                : (hasAutoNew
+                    ? L10n.F("upd_short_new", latestReleaseVersion)
+                    : (!String.IsNullOrWhiteSpace(latestReleaseVersion)
+                        ? L10n.F("upd_latest", AppMeta.Version)
+                        : (!String.IsNullOrWhiteSpace(effRepo)
+                            ? effRepo.Replace("https://", "").Replace("http://", "")
+                            : L10n.T("repo_unset"))));
             var repoLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1.5, 0, 0) };
             repoLine.Children.Add(new TextBlock {
                 Text = repoDisplay,
                 FontFamily = SansFont,
                 FontSize = 10,
-                Foreground = palette.TextMuted,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 155,
+                Foreground = effHasNew ? palette.Accent : (updateIsError ? palette.RedText : palette.TextMuted),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 175,
                 VerticalAlignment = VerticalAlignment.Center
             });
             var editRepoBtn = CreateGhostMiniVectorButton(
@@ -2666,13 +3418,27 @@ namespace CodexDock {
             aboutTop.Children.Add(verLeft);
 
             var aboutBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var checkUpdBtn = CreateFlatButton(checkingUpdate ? L10n.T("btn_checking") : L10n.T("btn_check_update"),
-                palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11, new Thickness(9, 4, 9, 4));
-            checkUpdBtn.IsEnabled = !checkingUpdate;
+            Button checkUpdBtn;
+            if (effHasNew && !String.IsNullOrEmpty(latestReleaseVersion)) {
+                var targetRelUrl = !String.IsNullOrEmpty(updateReleaseUrl)
+                    ? updateReleaseUrl
+                    : (GithubUpdater.NormalizeRepoUrl(effRepo) + "/releases");
+                var primFg = palette.IsDark ? ThemePalette.BrushOf("#18181B") : Brushes.White;
+                checkUpdBtn = CreateFlatButton(L10n.F("upd_ver_btn", latestReleaseVersion),
+                    palette.Accent, palette.AccentHover, palette.Accent, primFg, 11, new Thickness(9, 4, 9, 4));
+                checkUpdBtn.FontWeight = FontWeights.SemiBold;
+                checkUpdBtn.Click += (s, e) => {
+                    try { Process.Start(new ProcessStartInfo(targetRelUrl) { UseShellExecute = true }); } catch {}
+                };
+            } else {
+                checkUpdBtn = CreateFlatButton(checkingUpdate ? L10n.T("btn_checking") : L10n.T("btn_check_update"),
+                    palette.BtnBg, palette.BtnHover, palette.BtnBorder, palette.TextPrimary, 11, new Thickness(9, 4, 9, 4));
+                checkUpdBtn.IsEnabled = !checkingUpdate;
+                checkUpdBtn.Click += (s, e) => {
+                    if (CheckUpdateRequested != null) CheckUpdateRequested();
+                };
+            }
             checkUpdBtn.Margin = new Thickness(0, 0, 5, 0);
-            checkUpdBtn.Click += (s, e) => {
-                if (CheckUpdateRequested != null) CheckUpdateRequested();
-            };
             var ghIcon = new System.Windows.Shapes.Path {
                 Data = Geometry.Parse("M12 0.297C5.37 0.297 0 5.67 0 12.297C0 17.6 3.438 22.097 8.205 23.682C8.805 23.795 9.025 23.424 9.025 23.105C9.025 22.82 9.015 22.065 9.01 21.065C5.672 21.789 4.968 19.455 4.968 19.455C4.422 18.07 3.633 17.7 3.633 17.7C2.546 16.956 3.717 16.971 3.717 16.971C4.922 17.055 5.555 18.207 5.555 18.207C6.625 20.042 8.364 19.512 9.05 19.205C9.158 18.429 9.467 17.9 9.81 17.6C7.145 17.3 4.344 16.268 4.344 11.67C4.344 10.36 4.809 9.29 5.579 8.45C5.444 8.147 5.039 6.927 5.684 5.274C5.684 5.274 6.689 4.952 8.984 6.504C9.944 6.237 10.964 6.105 11.984 6.098C13.004 6.105 14.024 6.237 14.984 6.504C17.264 4.952 18.269 5.274 18.269 5.274C18.914 6.927 18.509 8.147 18.389 8.45C19.154 9.29 19.619 10.36 19.619 11.67C19.619 16.28 16.814 17.295 14.144 17.59C14.564 17.95 14.954 18.686 14.954 19.81C14.954 21.416 14.939 22.706 14.939 23.096C14.939 23.411 15.149 23.786 15.764 23.666C20.565 22.092 24 17.592 24 12.297C24 5.67 18.627 0.297 12 0.297Z"),
                 Fill = palette.TextPrimary,

@@ -85,22 +85,23 @@ namespace CodexDock {
                         }
                     }
 
-                    if (ratePerHour > 0.05) {
+                    var hoursToReset = p.ResetAtUnix > nowUnix ? (p.ResetAtUnix - nowUnix) / 3600.0 : 0.0;
+                    if (p.ResetAtUnix > 0 && hoursToReset <= 0) {
+                        res.PrimarySummary = L10n.T("reset_soon");
+                    } else if (ratePerHour >= 0.05) {
                         res.PrimaryHasRate = true;
                         res.PrimaryPerHour = ratePerHour;
                         res.PrimaryFast = ratePerHour > 24.0;
                         var hoursLeft = p.RemainingPercent / ratePerHour;
-                        var hoursToReset = p.ResetAtUnix > nowUnix ? (p.ResetAtUnix - nowUnix) / 3600.0 : 5.0;
+                        var effReset = p.ResetAtUnix > nowUnix ? hoursToReset : 5.0;
                         var rateStr = ratePerHour.ToString("0.#", CultureInfo.InvariantCulture) + "%/h";
-                        if (hoursLeft < hoursToReset) {
+                        if (hoursLeft < effReset) {
                             res.PrimarySummary = L10n.F("gantt_exhaust", rateStr, FormatDurationHours(hoursLeft));
                         } else {
                             res.PrimarySummary = L10n.F("gantt_ok", rateStr);
                         }
-                    } else if (p.UsedPercent <= 0) {
-                        res.PrimarySummary = "0%/h";
                     } else {
-                        res.PrimarySummary = "<1%/h";
+                        res.PrimarySummary = L10n.F("gantt_ok", "0%/h");
                     }
                 }
             }
@@ -136,22 +137,23 @@ namespace CodexDock {
                         }
                     }
 
-                    if (ratePerDay > 0.1) {
+                    var daysToReset = sWin.ResetAtUnix > nowUnix ? (sWin.ResetAtUnix - nowUnix) / 86400.0 : 0.0;
+                    if (sWin.ResetAtUnix > 0 && daysToReset <= 0) {
+                        res.SecondarySummary = L10n.T("reset_soon");
+                    } else if (ratePerDay >= 0.05) {
                         res.SecondaryHasRate = true;
                         res.SecondaryPerDay = ratePerDay;
                         res.SecondaryFast = ratePerDay > 18.0;
                         var daysLeft = sWin.RemainingPercent / ratePerDay;
-                        var daysToReset = sWin.ResetAtUnix > nowUnix ? (sWin.ResetAtUnix - nowUnix) / 86400.0 : 7.0;
+                        var effReset = sWin.ResetAtUnix > nowUnix ? daysToReset : 7.0;
                         var rateStr = ratePerDay.ToString("0.#", CultureInfo.InvariantCulture) + "%/d";
-                        if (daysLeft < daysToReset) {
+                        if (daysLeft < effReset) {
                             res.SecondarySummary = L10n.F("gantt_exhaust", rateStr, FormatDurationDays(daysLeft));
                         } else {
                             res.SecondarySummary = L10n.F("gantt_ok", rateStr);
                         }
-                    } else if (sWin.UsedPercent <= 0) {
-                        res.SecondarySummary = "0%/d";
                     } else {
-                        res.SecondarySummary = "<1%/d";
+                        res.SecondarySummary = L10n.F("gantt_ok", "0%/d");
                     }
                 }
             }
@@ -160,16 +162,21 @@ namespace CodexDock {
         }
 
         private static string FormatDurationHours(double hours) {
-            if (hours < 1.0) return Math.Max(1, (int)Math.Round(hours * 60)) + "m";
-            var h = (int)Math.Floor(hours);
-            var m = (int)Math.Round((hours - h) * 60);
-            if (m == 60) { h++; m = 0; }
-            return m > 0 ? h + "h" + m + "m" : h + "h";
+            if (hours >= 24.0) {
+                var d = (int)Math.Floor(hours / 24.0);
+                var remH = (int)Math.Floor(hours % 24.0);
+                return d.ToString(CultureInfo.InvariantCulture) + "d " + remH.ToString(CultureInfo.InvariantCulture) + "h";
+            }
+            if (hours >= 1.0) {
+                var h = (int)Math.Floor(hours);
+                var m = (int)Math.Floor((hours * 60.0) % 60.0);
+                return h.ToString(CultureInfo.InvariantCulture) + "h " + m.ToString(CultureInfo.InvariantCulture) + "m";
+            }
+            return Math.Max(1, (int)Math.Ceiling(hours * 60.0)).ToString(CultureInfo.InvariantCulture) + "m";
         }
 
         private static string FormatDurationDays(double days) {
-            if (days < 1.0) return FormatDurationHours(days * 24.0);
-            return days.ToString("0.#", CultureInfo.InvariantCulture) + "d";
+            return FormatDurationHours(days * 24.0);
         }
 
         internal static long ToUnix(DateTime utc) {

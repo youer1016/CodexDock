@@ -30,7 +30,7 @@ section{margin-top:12px;gap:18px;font-size:12px}
 input{width:100%;margin:10px 0}
 </style><link rel=stylesheet href="glass.css"><script src="strings.js"></script>
 <header></header><nav></nav><main></main><footer></footer><div id=overlay></div>
-<script>
+<script src="additions.js"></script><script>
 const q=s=>document.querySelector(s),post=(a,b='',c='')=>window.webkit.messageHandlers.dock.postMessage([a,String(b),String(c)])
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const locales=['zh-CN','zh-TW','en-US','ja-JP','ko-KR']
@@ -47,6 +47,7 @@ const moonSvg=glyph('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
 const sunSvg=glyph('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>',14,true)
 const closeSvg=glyph('M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 0 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z',14)
 const moreSvg=glyph('M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',14)
+const todayIcon=glyph('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4M16.5 3v4M3 10h18"/><circle cx="12" cy="15.5" r="2.2" fill="currentColor" stroke="none"/>',16,true)
 const chevL=glyph('<polyline points="15 18 9 12 15 6"/>',13,true)
 const chevR=glyph('<polyline points="9 18 15 12 9 6"/>',13,true)
 const github=glyph('M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.2 11.4.6.1.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.4-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.42-1.31.76-1.61-2.66-.31-5.46-1.34-5.46-5.94 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.48 5.93.43.37.81 1.1.81 2.22v3.31c0 .32.22.69.83.58A12 12 0 0 0 12 0',14)
@@ -73,8 +74,9 @@ function summaryText(r){
 }
 function quota(r,w){
  let a=stat(r,w),n=a?(p.used?100-a.left:a.left):0
- let meta=a?(a.h>0?fmt(t.reset_at_fmt,duration(a.h),a.date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false}))+' · ':'')+a.text:t.gantt_nodata
- return `<div class=grow>${w?t.win_7d:t.win_5h} ${p.used?t.lbl_used:t.lbl_remaining}<b style="float:right;color:${a?.color||'inherit'}">${a?n+'%':'—'}</b><div class=track><div style="width:${n}%;background:${a?.color||'transparent'}"></div></div><small title="${esc(meta)}">${meta}</small></div>`
+ const usageColor=a?(a.left<=15?'#ef2929':a.left<=45?'#ed9200':'#16b84c'):null
+ let reset=a?(a.h>0?fmt(t.reset_at_fmt,duration(a.h),a.date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})):''):t.gantt_nodata
+ return `<div class=grow><div class="quota-head"><span>${w?t.win_7d:t.win_5h} ${p.used?t.lbl_used:t.lbl_remaining}</span><small>${esc(reset)}</small><b style="color:${usageColor||'inherit'}">${a?n+'%':'—'}</b></div><div class=track><div style="width:${n}%;background:${usageColor||'transparent'}"></div></div><small class="quota-info"><span>${esc(a?.text)}</span></small></div>`
 }
 function accounts(){
  if(!data.rows.length)return `<div class=empty><b>${t.empty_title}</b><p class=sub>${t.empty_desc}</p></div>`
@@ -83,7 +85,7 @@ function accounts(){
  let tip=active&&best&&active.limits&&score(active)<=p.threshold&&score(best)>score(active)?'<div class="row rec-bar"><span class=grow style="color:#ed9200">'+fmt(t.rec_low,nameOf(best),score(best)+'%')+'</span>'+btn(t.rec_switch,"askSwitch(data.rows["+data.rows.indexOf(best)+"].id)",'rec-link')+'</div>':''
  return tip+data.rows.map((r,i)=>{
   let active=r.id===data.active,limited=stat(r,0)?.left===0||stat(r,1)?.left===0,isBusy=data.busy.includes(r.id)
-  return `<article class="${active?'active':''}"><div class=row>${dot(i)}<b class=grow>${nameOf(r)} <span class=sub>${esc(r.plan?.toUpperCase())} ${data.rows.filter(x=>x.email===r.email).length>1?esc(r.workspace):''}</span>${limited?` <span style="color:#e44949;font-size:11px;font-weight:500">${t.rate_limited}</span>`:''}</b>${active?'<span style="color:#16ad48;font-size:12px;font-weight:500">'+t.badge_active+'</span>':btn(t.btn_switch,"askSwitch(data.rows["+i+"].id)",'switch-btn')}${icon(refreshSvg(13),"post('refresh',data.rows["+i+"].id)",t.tip_refresh_one,'mini'+(isBusy?' spinning':''))}${icon(moreSvg,'menu('+i+')',t.tip_more,'mini')}</div><small>${esc(r.email)} · ${esc(r.error)||(r.time?duration((now()-r.time)/3600):t.fetching_quota)}</small><section>${quota(r,0)}${quota(r,1)}</section></article>`
+  return `<article class="${active?'active':''}"><div class=row>${dot(i)}<b class=grow>${nameOf(r)} <span class=sub>${esc(r.plan?.toUpperCase())} ${data.rows.filter(x=>x.email===r.email).length>1?esc(r.workspace):''}</span>${limited?` <span style="color:#e44949;font-size:11px;font-weight:500">${t.rate_limited}</span>`:''}</b>${active?'<span style="color:#16ad48;font-size:12px;font-weight:500">'+t.badge_active+'</span>':btn(t.btn_switch,"askSwitch(data.rows["+i+"].id)",'switch-btn')}${icon(refreshSvg(13),"post('refresh',data.rows["+i+"].id)",t.tip_refresh_one,'mini'+(isBusy?' spinning':''))}${icon(moreSvg,'menu('+i+')',t.tip_more,'mini')}</div><small>${esc(r.email)} · ${esc(r.error)||(r.time?refreshAge(r.time):t.fetching_quota)}</small><section>${quota(r,0)}${quota(r,1)}</section></article>`
  }).join('')
 }
 function modal(content){q('#overlay').innerHTML=content?'<div class=dialog>'+content+'</div>':''}
@@ -115,56 +117,10 @@ function settings(){
  +options('threshold',t.lbl_low_thresh,[10,15,20,30],['10%','15%','20%','30%'])
  +options('recover',t.lbl_notify_rec,[false,true])
  +'<div class=row><div class=grow>'+t.lbl_test_notify+'</div>'+btn(t.btn_send_test,"post('notify','CodexDock')")+'</div>'
- +'<small>'+t.sec_about+'</small><div class=row><div class=grow><b>CodexDock · macOS 1.3.0</b><small>github.com/youer1016/CodexDock</small></div>'+btn('Releases ↗',"post('repo')")+btn(github,"post('github')")+'</div>'
+ +'<small>'+t.sec_about+'</small>'+updates()
  +'<small>'+t.sec_storage+'</small><div class=row>'+btn(t.btn_open_dir,"post('folder')")+btn(t.btn_quit,"post('quit')")+'</div></div>'
 }
 function key(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
-function polar(cx,cy,r,hr){let a=(hr/24*360-90)*Math.PI/180;return [+(cx+r*Math.cos(a)).toFixed(1),+(cy+r*Math.sin(a)).toFixed(1)]}
-function arcSvg(cx,cy,r,h1,h2,col){
- let d=(h2-h1+24)%24
- if(d<0.05)return ''
- if(d>=23.95)return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${col}" stroke-width="4" stroke-opacity=".28"/>`
- let [x1,y1]=polar(cx,cy,r,h1),[x2,y2]=polar(cx,cy,r,h2)
- return `<path d="M${x1} ${y1} A${r} ${r} 0 ${d>12?1:0} 1 ${x2} ${y2}" fill="none" stroke="${col}" stroke-width="4" stroke-linecap="round" stroke-opacity=".28"/>`
-}
-function clockSvg(events,today){
- const cx=72,cy=72,tk=key(today),target=chosen||tk,isToday=target===tk,nowMs=today.getTime()
- const nowHr=today.getHours()+today.getMinutes()/60
- let list=isToday
-  ?events.filter(e=>e.date.getTime()>=nowMs&&e.date.getTime()<=nowMs+86400000).sort((a,b)=>a.date-b.date)
-  :events.filter(e=>key(e.date)===target).sort((a,b)=>a.date-b.date)
- let ticks='',arcs='',marks='',hand=''
- for(let h=0;h<24;h++){
-  let major=h%6===0,[x1,y1]=polar(cx,cy,major?51:52.5,h),[x2,y2]=polar(cx,cy,55,h)
-  ticks+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--sub)" stroke-opacity="${major?.65:.25}" stroke-width="${major?1.4:.9}"/>`
- }
- if(isToday){
-  let [hx,hy]=polar(cx,cy,47,nowHr)
-  hand=`<line x1="${cx}" y1="${cy}" x2="${hx}" y2="${hy}" stroke="var(--fg)" stroke-width="1.6" stroke-linecap="round"/>`
- }
- list.slice(0,6).forEach((e,idx)=>{
-  let eh=e.date.getHours()+e.date.getMinutes()/60,r=46-(idx%3)*6,col=colors[e.i%5]
-  let [mx,my]=polar(cx,cy,r,eh),tip=`${nameOf(data.rows[e.i])} · ${e.date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})}`
-  if(isToday)arcs+=arcSvg(cx,cy,r,nowHr,eh,col)
-  else marks+=`<line x1="${cx}" y1="${cy}" x2="${mx}" y2="${my}" stroke="${col}" stroke-opacity=".28" stroke-width="1.4"/>`
-  marks+=e.w===0
-   ?`<circle cx="${mx}" cy="${my}" r="3.4" fill="var(--bg)" stroke="${col}" stroke-width="1.9"><title>${tip}</title></circle>`
-   :`<circle cx="${mx}" cy="${my}" r="3.6" fill="${col}"><title>${tip}</title></circle>`
- })
- let lblTop=isToday?t.day_today.trim():target.slice(5)
- let lblMain=list.length?(isToday?duration((list[0].date-nowMs)/3600000):list[0].date.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})):today.toLocaleTimeString(loc,{hour:'2-digit',minute:'2-digit',hour12:false})
- return `<svg class=clock-svg viewBox="0 0 144 144">
-  <circle cx="${cx}" cy="${cy}" r="55" fill="none" stroke="var(--line)" stroke-width="1"/>
-  ${ticks}${arcs}${hand}${marks}
-  <circle cx="${cx}" cy="${cy}" r="22" fill="var(--bg)" fill-opacity=".92" stroke="var(--line)" stroke-width=".8"/>
-  <text x="${cx}" y="11" text-anchor="middle" font-size="8.5" fill="var(--sub)">00</text>
-  <text x="135" y="${cy+3}" text-anchor="middle" font-size="8.5" fill="var(--sub)">06</text>
-  <text x="${cx}" y="139" text-anchor="middle" font-size="8.5" fill="var(--sub)">12</text>
-  <text x="9" y="${cy+3}" text-anchor="middle" font-size="8.5" fill="var(--sub)">18</text>
-  <text x="${cx}" y="${cy-3}" text-anchor="middle" font-size="8.5" fill="var(--sub)">${lblTop}</text>
-  <text x="${cx}" y="${cy+10}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--fg)">${lblMain}</text>
- </svg>`
-}
 function dayRing(dayEvents){
  let ids=[...new Set(dayEvents.map(e=>e.i))]
  if(!ids.length)return ''
@@ -191,6 +147,7 @@ function insights(){
  html+=`<div class="gantt-row" style="margin-top:6px"><div></div><div class=gantt-axis>${ticks.map(([l,pct])=>`<span style="left:${pct}%">${l}</span>`).join('')}</div><span class=sub style="text-align:right;font-size:10px">${t.gantt_col_hdr}</span></div>`
  data.rows.forEach((r,i)=>{
   if(filterId&&filterId!==r.id)return
+  addCards(events,r,i)
   for(let w of [0,1]){
    let a=stat(r,w)
    if(a?.h>0)events.push({date:a.date,i,w})
@@ -203,7 +160,7 @@ function insights(){
   let tickLeft=resetPct>=99?'calc(100% - 2px)':`calc(${resetPct}% - 1px)`
   html+=`<div class=gantt-row><div class=gantt-name>${dot(i)}<span>${nameOf(r)}</span></div><div class=gantt-track>${ticks.slice(1).map(([,pct])=>`<div class=gantt-gridline style="left:${pct}%"></div>`).join('')}${a&&a.h>0?`<div class=gantt-span style="width:${resetPct}%"></div>${runPct>=1?`<div class=gantt-bar style="width:${runPct}%;background:${barColor}"></div>`:''}<div class=gantt-tick style="left:${tickLeft}"></div>`:''}</div><span class=gantt-stat style="color:${statColor}">${a?.text||t.gantt_nodata}</span></div>`
  })
- html+='<small>'+t.gantt_legend+'</small></div><div class=box><b>'+t.heat_title+'</b>'
+ html+='<small>'+t.gantt_legend+'</small></div><div class=box><div class=row><b class=grow>'+t.heat_title+'</b></div>'
  if(days===null)html+=' …'
  else{
   let values=Array.from({length:84},(_,i)=>{let d=new Date();d.setDate(d.getDate()-83+i);return [key(d),days[key(d)]||0]})
@@ -213,16 +170,17 @@ function insights(){
   html+='<div class=kpi-row>'+[t.kpi_today,t.kpi_7d,t.kpi_active].map((s,i)=>'<div class=kpi-cell><small>'+s+'</small><b>'+[short(values[83][1]),short(values.slice(-7).reduce((a,v)=>a+v[1],0)),fmt(t.kpi_days_val,activeDays)][i]+'</b></div>').join('')+'</div><div class=heat-wrap><div class=heat-days>'+dayLabels.map(l=>`<span>${l}</span>`).join('')+'</div><div class=heat>'+values.map(([d,n],idx)=>`<div title="${d} · ${n}" style="background:${n?'rgba(34,190,84,'+(.2+.8*Math.sqrt(n/max))+')':'var(--line)'}${idx===83?';outline:1px solid var(--fg);outline-offset:-1px':''}"></div>`).join('')+'</div></div><div class=heat-foot><span class=grow>'+t.heat_src+' · '+(filterId?nameOf(data.rows.find(r=>r.id===filterId)):t.all_accounts)+'</span><span class=heat-legend>'+t.heat_less+[0,.25,.5,.75,1].map(lv=>`<i style="background:${lv?'rgba(34,190,84,'+(.2+.8*lv)+')':'var(--line)'}"></i>`).join('')+t.heat_more+'</span></div>'
  }
  let monthLabel=start.toLocaleDateString(loc,{month:'short',year:'numeric'})
- html+='</div><div class=box><div class=row><b class=grow>'+fmt(t.cal_title,monthLabel)+'</b>'+btn(chevL,'month--;chosen=String();draw()','cal-nav arrow')+btn(t.cal_today,'month=0;chosen=String();draw()','cal-nav')+btn(chevR,'month++;chosen=String();draw()','cal-nav arrow')+'</div><div class=cal-split><div class=clock-box>'+clockSvg(events,today)+'</div><div class=grid>'+t.cal_weekdays.split(',').map(d=>'<span class=sub>'+d+'</span>').join('')+'<div></div>'.repeat(start.getDay())
+ const backToday=tr('回到今天','回到今天','Go to today','今日に戻る','오늘로 이동')
+ html+='</div><div class=box><div class="row calendar-head"><b>'+fmt(t.cal_title,monthLabel)+'</b>'+cardBadge()+'<div class=calendar-nav>'+btn(chevL,'month--;chosen=String();draw()','cal-nav arrow')+btn(todayIcon,'month=0;chosen=String();hint.textContent=String();draw()','cal-nav arrow today-icon','aria-label="'+backToday+'" data-tip="'+backToday+'"')+btn(chevR,'month++;chosen=String();draw()','cal-nav arrow')+'</div></div><div class=cal-split><div class=clock-box>'+clockSvg(events,today)+'</div><div class=grid>'+t.cal_weekdays.split(',').map(d=>'<span class=sub>'+d+'</span>').join('')+'<div></div>'.repeat(start.getDay())
  for(let d=new Date(start);d.getMonth()===start.getMonth();d.setDate(d.getDate()+1)){
   let k=key(d),dayEvs=events.filter(e=>key(e.date)===k)
-  html+=btn(`${dayRing(dayEvs)}<span class=cal-num>${d.getDate()}</span>`,"chosen=chosen==='"+k+"'?'':'"+k+"';draw()",'cal-day'+(k===(chosen||key(today))?' selected':''))
+  html+=btn(`${dayRing(dayEvs)}<span class=cal-num>${d.getDate()}</span>`,"chosen=chosen==='"+k+"'?'':'"+k+"';draw()",'cal-day'+(k===(chosen||key(today))?' selected':''),'data-tip="'+dayEvs.map(eventTip).join('&#10;')+'"')
  }
- let list=events.sort((a,b)=>a.date-b.date).filter(e=>!chosen||key(e.date)===chosen)
- return html+'</div></div><small>'+(chosen?fmt(t.cal_day_list,chosen):t.cal_all_list)+'</small>'+(list.length?list.map(e=>'<div class=row>'+dot(e.i,e.w===0)+'<div class=grow>'+nameOf(data.rows[e.i])+' · '+(e.w?t.cal_weekly:t.cal_5h)+'</div>'+e.date.toLocaleString(loc,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+'</div>').join(''):'<small>'+t.cal_empty+'</small>')+'</div>'
+ let list=events.sort((a,b)=>a.date-b.date).filter(e=>chosen?key(e.date)===chosen:e.date>=today)
+ return html+'</div></div><small>'+(chosen?fmt(t.cal_day_list,chosen):t.cal_all_list)+'</small>'+(list.length?list.map(e=>'<div class=row>'+dot(e.i,e.w===0)+'<div class=grow>'+nameOf(data.rows[e.i])+' · '+eventName(e)+'</div>'+e.date.toLocaleString(loc,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+(e.manual?btn('×','set(\'entries\',p.entries.filter(x=>x.id!=='+e.manual+'))','opt'):'')+'</div>').join(''):'<small>'+t.cal_empty+'</small>')+'</div>'
 }
 function refresh(){data.rows.forEach(r=>post('refresh',r.id))}
-function tick(){if(p.interval&&++minutes>=p.interval){minutes=0;refresh()}draw()}
+function tick(){if(p.interval&&++minutes>=p.interval){minutes=0;data.rows.forEach(r=>post('autoRefresh',r.id))}draw()}
 function go(n){tab=n;q('main').scrollTop=0;if(n===1&&buckets===null)post('heat');draw();q('main').classList.remove('enter');void q('main').offsetHeight;q('main').classList.add('enter')}
 function render(d){
  if(p?.alerts)for(let r of d.rows){
@@ -244,6 +202,10 @@ function render(d){
 function fit(){
  let m=q('main'),maxH=screen.availHeight-14
  m.style.flex='none'
+ for(let row of m.querySelectorAll('.quota-head')){
+   row.classList.remove('wide')
+   if(row.offsetHeight>22)row.classList.add('wide')
+ }
  m.style.height='auto'
  m.classList.toggle('insights',tab===1)
  m.classList.remove('compact')
@@ -262,16 +224,16 @@ function draw(){
  let dark=p.theme===2||(!p.theme&&matchMedia('(prefers-color-scheme:dark)').matches)
  document.body.className=dark?'dark':''
  let a=data.rows.find(r=>r.id===data.active),sum=a?summaryText(a):''
- let sub=a?(sum?fmt(t.hdr_sub_active,data.rows.length,nameOf(a),sum):fmt(t.hdr_sub_active_plain,data.rows.length,nameOf(a))):fmt(t.hdr_sub_empty,data.rows.length)
- q('header').innerHTML='<img src="icon.png"><div class=grow><strong>CodexDock</strong><small>'+sub+'</small></div>'
+ let sub=a?fmt(t.hdr_sub_active_plain.split(' · ').pop(),'',nameOf(a)):fmt(t.hdr_sub_empty,data.rows.length)
+ q('header').innerHTML='<img src="icon.png"><div class=grow><strong>CodexDock</strong><small class=summary><span>'+sub+'</span>'+(sum?'<span> · '+esc(sum)+'</span>':'')+'</small></div>'
   +icon(refreshSvg(14),'refresh()',t.tip_refresh_all,data.busy.length?'spinning':'')
   +icon(pinSvg,"pin=!pin;post('pin',+pin);draw()",pin?t.tip_unpin:t.tip_pin,pin?'on':'')
   +icon(dark?sunSvg:moonSvg,"set('theme',"+(dark?1:2)+")",dark?t.tip_theme_light:t.tip_theme_dark)
   +icon(closeSvg,"post('hide')",t.tip_hide)
- q('nav').innerHTML=[t.tab_accounts,t.tab_viz,t.tab_settings].map((l,i)=>btn(l,'go('+i+')',tab===i?'on':'')).join('')+'<div class=grow></div>'+btn(`<i class=status-dot style="background:${data.running?'#22c55e':'var(--sub)'}"></i>`+(data.running?t.codex_running:t.codex_open),"post('open')",'sub')
+ q('nav').innerHTML=[t.tab_accounts,t.tab_viz,t.tab_settings+(newer(data.latest,data.version)?'<i class=update-dot></i>':'')].map((l,i)=>btn(l,'go('+i+')',tab===i?'on':'')).join('')+'<div class=grow></div>'+btn(`<i class=status-dot style="background:${data.running?'#22c55e':'var(--sub)'}"></i>`+(data.running?t.codex_running:t.codex_open),"post('open')",'sub')
  q('main').innerHTML=(tab===0&&data.login?'<div class=box><input placeholder="http://localhost:1455/auth/callback?...">'+btn('OK',"post('callback',q('main input').value)")+icon(closeSvg,"post('cancel')",'','mini')+'</div>':'')+[accounts,insights,settings][tab]()
  q('footer').style.display=tab?'none':'flex'
- q('footer').innerHTML=btn(t.btn_save_cur,"post('save')")+btn(t.btn_import,"post('import')")+'<div class=grow></div>'+btn(t.btn_add,"post('login')",'primary')
+ q('footer').innerHTML=btn(t.btn_save_cur,"post('save')")+btn(t.btn_import,"post('import')")+helpButton()+'<div class=grow></div>'+btn(t.btn_add,"post('login')",'primary')
  fit()
 }
 document.onkeydown=e=>{

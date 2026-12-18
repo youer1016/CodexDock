@@ -53,17 +53,18 @@ namespace CodexDock {
             var resetUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(resetAtUnix);
             var diff = resetUtc - DateTime.UtcNow;
             if (diff.TotalSeconds <= 0) return T("reset_soon");
-            if (diff.TotalDays >= 1.0) {
-                var days = (int)Math.Floor(diff.TotalDays);
-                var hours = diff.Hours;
-                return hours > 0 ? F("cd_dh", days, hours) : F("cd_d", days);
+            var totalHours = diff.TotalHours;
+            if (totalHours >= 24.0) {
+                var days = (int)Math.Floor(totalHours / 24.0);
+                var hours = (int)Math.Floor(totalHours % 24.0);
+                return days.ToString(CultureInfo.InvariantCulture) + "d " + hours.ToString(CultureInfo.InvariantCulture) + "h";
             }
-            if (diff.TotalHours >= 1.0) {
-                var hours = (int)Math.Floor(diff.TotalHours);
-                var mins = diff.Minutes;
-                return mins > 0 ? F("cd_hm", hours, mins) : F("cd_h", hours);
+            if (totalHours >= 1.0) {
+                var hours = (int)Math.Floor(totalHours);
+                var mins = (int)Math.Floor((totalHours * 60.0) % 60.0);
+                return hours.ToString(CultureInfo.InvariantCulture) + "h " + mins.ToString(CultureInfo.InvariantCulture) + "m";
             }
-            return F("cd_m", Math.Max(1, (int)Math.Ceiling(diff.TotalMinutes)));
+            return Math.Max(1, (int)Math.Ceiling(totalHours * 60.0)).ToString(CultureInfo.InvariantCulture) + "m";
         }
 
         internal static string FormatResetLine(long resetAtUnix) {
@@ -72,9 +73,7 @@ namespace CodexDock {
             var local = resetUtc.ToLocalTime();
             var diff = resetUtc - DateTime.UtcNow;
             if (diff.TotalSeconds <= 0) return T("reset_soon");
-            var clock = local.Date == DateTime.Now.Date
-                ? local.ToString("HH:mm", CultureInfo.InvariantCulture)
-                : local.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+            var clock = local.ToString("HH:mm", CultureInfo.InvariantCulture);
             return F("reset_at_fmt", FormatResetCountdown(resetAtUnix), clock);
         }
 
@@ -83,8 +82,16 @@ namespace CodexDock {
             var diff = DateTime.UtcNow - utc;
             if (diff.TotalSeconds < 60) return T("age_just_now");
             if (diff.TotalMinutes < 60) return F("age_mins", (int)Math.Floor(diff.TotalMinutes));
-            if (diff.TotalHours < 24) return F("age_hours", (int)Math.Floor(diff.TotalHours));
-            return utc.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+            var h = diff.TotalHours;
+            if (h >= 24.0) return ((int)Math.Floor(h / 24.0)) + "d " + ((int)Math.Floor(h % 24.0)) + "h";
+            return ((int)Math.Floor(h)) + "h " + ((int)Math.Floor((h * 60.0) % 60.0)) + "m";
+        }
+
+        internal static string FormatHeaderActive(string name) {
+            var plain = T("hdr_sub_active_plain");
+            var idx = plain.LastIndexOf(" · ", StringComparison.Ordinal);
+            var tail = idx >= 0 ? plain.Substring(idx + 3) : plain;
+            return String.Format(CultureInfo.InvariantCulture, tail.Replace("{0}", "").TrimStart(), "", name);
         }
 
         private static readonly Dictionary<string, Dictionary<string, string>> Tables = BuildTables();
@@ -224,7 +231,28 @@ namespace CodexDock {
                 { "tray_open_codex", "打开 Codex 桌面端" },
                 { "tray_notify", "额度与恢复通知" },
                 { "tray_startup", "开机自动启动" },
-                { "tray_quit", "退出 CodexDock" }
+                { "tray_quit", "退出 CodexDock" },
+                { "help_save_desc", "先在 Codex 登录，再点「保存当前」。应用会读取当前 auth.json，将登录凭据加密保存到 Windows 本地凭据库，方便以后切回。" },
+                { "help_import_desc", "选择一个或多个 Codex 的 auth.json 文件，导入已登录账号。只导入你信任的文件，请勿分享这些文件。" },
+                { "last_quota_refresh", "上次成功刷新额度" },
+                { "cal_cards", "重置卡" },
+                { "btn_log_reset", "＋ 补记" },
+                { "dlg_log_title", "补记重置事件" },
+                { "lbl_account", "账号" },
+                { "lbl_event_type", "事件类型" },
+                { "lbl_event_time", "发生时间" },
+                { "kind_auto", "系统额外重置" },
+                { "kind_granted", "重置卡发放" },
+                { "kind_used", "重置卡使用" },
+                { "kind_expires", "重置卡到期" },
+                { "kind_early", "观测到提前恢复 · 原因待确认" },
+                { "cal_go_today", "回到今天" },
+                { "btn_cancel", "取消" },
+                { "btn_save", "保存" },
+                { "time_invalid", "请输入 00:00 – 23:59 格式的时间" },
+                { "lbl_win_ver", "CodexDock · Windows {0}" },
+                { "upd_short_new", "↑ v{0}" },
+                { "upd_ver_btn", "v{0} ↗" }
             };
 
             all["zh-TW"] = new Dictionary<string, string> {
@@ -359,7 +387,28 @@ namespace CodexDock {
                 { "tray_open_codex", "開啟 Codex 桌面版" },
                 { "tray_notify", "額度與恢復通知" },
                 { "tray_startup", "開機自動啟動" },
-                { "tray_quit", "結束 CodexDock" }
+                { "tray_quit", "結束 CodexDock" },
+                { "help_save_desc", "先登入 Codex，再按「儲存目前」。登入資料會加密儲存到 Windows 本機憑證庫，方便切回。" },
+                { "help_import_desc", "選擇一個或多個 Codex 的 auth.json 檔案以匯入帳號。請勿分享登入檔案。" },
+                { "last_quota_refresh", "上次成功更新額度" },
+                { "cal_cards", "重置卡" },
+                { "btn_log_reset", "＋ 補記" },
+                { "dlg_log_title", "補記重置事件" },
+                { "lbl_account", "帳號" },
+                { "lbl_event_type", "事件類型" },
+                { "lbl_event_time", "發生時間" },
+                { "kind_auto", "系統額外重置" },
+                { "kind_granted", "重置卡發放" },
+                { "kind_used", "重置卡使用" },
+                { "kind_expires", "重置卡到期" },
+                { "kind_early", "觀測到提前恢復 · 原因待確認" },
+                { "cal_go_today", "回到今天" },
+                { "btn_cancel", "取消" },
+                { "btn_save", "儲存" },
+                { "time_invalid", "請輸入 00:00 – 23:59 格式的時間" },
+                { "lbl_win_ver", "CodexDock · Windows {0}" },
+                { "upd_short_new", "↑ v{0}" },
+                { "upd_ver_btn", "v{0} ↗" }
             };
 
             all["en"] = new Dictionary<string, string> {
@@ -494,7 +543,28 @@ namespace CodexDock {
                 { "tray_open_codex", "Open Codex Desktop" },
                 { "tray_notify", "Quota Notifications" },
                 { "tray_startup", "Launch at Startup" },
-                { "tray_quit", "Quit CodexDock" }
+                { "tray_quit", "Quit CodexDock" },
+                { "help_save_desc", "Sign in to Codex first. Save Current reads the active auth.json and encrypts the login locally with Windows DPAPI for switching back later." },
+                { "help_import_desc", "Select one or more trusted Codex auth.json files to import signed-in accounts. Keep these files private." },
+                { "last_quota_refresh", "Last quota refresh" },
+                { "cal_cards", "Resets" },
+                { "btn_log_reset", "＋ Log" },
+                { "dlg_log_title", "Log a reset" },
+                { "lbl_account", "Account" },
+                { "lbl_event_type", "Event" },
+                { "lbl_event_time", "Date and time" },
+                { "kind_auto", "Automatic reset" },
+                { "kind_granted", "Reset granted" },
+                { "kind_used", "Reset used" },
+                { "kind_expires", "Reset expires" },
+                { "kind_early", "Early recovery observed · unconfirmed" },
+                { "cal_go_today", "Go to today" },
+                { "btn_cancel", "Cancel" },
+                { "btn_save", "Save" },
+                { "time_invalid", "Use 00:00 – 23:59" },
+                { "lbl_win_ver", "CodexDock · Windows {0}" },
+                { "upd_short_new", "↑ v{0}" },
+                { "upd_ver_btn", "v{0} ↗" }
             };
 
             all["ja"] = new Dictionary<string, string> {
@@ -629,7 +699,28 @@ namespace CodexDock {
                 { "tray_open_codex", "Codex Desktop を開く" },
                 { "tray_notify", "通知を有効にする" },
                 { "tray_startup", "スタートアップ起動" },
-                { "tray_quit", "CodexDock を終了" }
+                { "tray_quit", "CodexDock を終了" },
+                { "help_save_desc", "Codex にログイン後、現在の認証情報を Windows DPAPI でローカル暗号化保存して切り替えに使います。" },
+                { "help_import_desc", "信頼できる Codex の auth.json を選択してアカウントを追加します。共有しないでください。" },
+                { "last_quota_refresh", "利用枠の最終更新" },
+                { "cal_cards", "リセット券" },
+                { "btn_log_reset", "＋ 記録" },
+                { "dlg_log_title", "記録" },
+                { "lbl_account", "アカウント" },
+                { "lbl_event_type", "種類" },
+                { "lbl_event_time", "日時" },
+                { "kind_auto", "自動リセット" },
+                { "kind_granted", "付与" },
+                { "kind_used", "使用" },
+                { "kind_expires", "期限" },
+                { "kind_early", "早期回復を検出・未確認" },
+                { "cal_go_today", "今日に戻る" },
+                { "btn_cancel", "キャンセル" },
+                { "btn_save", "保存" },
+                { "time_invalid", "00:00 – 23:59 の形式で入力" },
+                { "lbl_win_ver", "CodexDock · Windows {0}" },
+                { "upd_short_new", "↑ v{0}" },
+                { "upd_ver_btn", "v{0} ↗" }
             };
 
             all["ko"] = new Dictionary<string, string> {
@@ -764,7 +855,28 @@ namespace CodexDock {
                 { "tray_open_codex", "Codex 데스크톱 열기" },
                 { "tray_notify", "할당량 알림" },
                 { "tray_startup", "시작 시 자동 실행" },
-                { "tray_quit", "CodexDock 종료" }
+                { "tray_quit", "CodexDock 종료" },
+                { "help_save_desc", "Codex에 로그인한 후 현재 auth.json을 Windows DPAPI로 로컬 암호화 저장하여 다시 전환할 수 있습니다." },
+                { "help_import_desc", "신뢰하는 Codex auth.json 파일을 선택하세요. 파일을 공유하지 마세요." },
+                { "last_quota_refresh", "마지막 한도 업데이트" },
+                { "cal_cards", "초기화권" },
+                { "btn_log_reset", "＋ 기록" },
+                { "dlg_log_title", "기록" },
+                { "lbl_account", "계정" },
+                { "lbl_event_type", "유형" },
+                { "lbl_event_time", "일시" },
+                { "kind_auto", "자동 초기화" },
+                { "kind_granted", "지급" },
+                { "kind_used", "사용" },
+                { "kind_expires", "만료" },
+                { "kind_early", "조기 회복 관측 · 미확인" },
+                { "cal_go_today", "오늘로 이동" },
+                { "btn_cancel", "취소" },
+                { "btn_save", "저장" },
+                { "time_invalid", "00:00 – 23:59 형식으로 입력" },
+                { "lbl_win_ver", "CodexDock · Windows {0}" },
+                { "upd_short_new", "↑ v{0}" },
+                { "upd_ver_btn", "v{0} ↗" }
             };
 
             return all;

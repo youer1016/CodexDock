@@ -199,6 +199,21 @@ namespace CodexDock {
         }
     }
 
+    internal sealed class ResetCreditRecord {
+        internal string Id;
+        internal long GrantedAtUnix;
+        internal long ExpiresAtUnix;
+        internal long UsedAtUnix;
+        internal string Status;
+    }
+
+    internal sealed class ManualResetEntry {
+        internal long Id;
+        internal string AccountKey;
+        internal int Kind;
+        internal long TimestampUnix;
+    }
+
     internal sealed class AccountQuota {
         internal string PlanType;
         internal bool Allowed = true;
@@ -206,6 +221,7 @@ namespace CodexDock {
         internal List<QuotaWindow> Windows = new List<QuotaWindow>();
         internal List<QuotaWindow> ExtraWindows = new List<QuotaWindow>();
         internal CreditsInfo Credits;
+        internal int? ResetCards;
         internal DateTime FetchedAtUtc;
         internal string Source;
         internal bool AuthExpired;
@@ -243,7 +259,7 @@ namespace CodexDock {
     }
 
     internal static class AppMeta {
-        internal const string Version = "1.3.0";
+        internal const string Version = "1.3.7";
         internal const string DefaultRepoUrl = "https://github.com/youer1016/CodexDock";
     }
 
@@ -266,6 +282,12 @@ namespace CodexDock {
         internal Dictionary<string, AccountQuota> CachedQuotas = new Dictionary<string, AccountQuota>();
         internal Dictionary<string, List<QuotaRateSample>> RateHistory = new Dictionary<string, List<QuotaRateSample>>();
         internal Dictionary<string, long> WeeklyAnchors = new Dictionary<string, long>();
+        internal Dictionary<string, List<ResetCreditRecord>> CreditRecords = new Dictionary<string, List<ResetCreditRecord>>();
+        internal Dictionary<string, long> CreditFetchedAtUnix = new Dictionary<string, long>();
+        internal Dictionary<string, List<long>> EarlyObservations = new Dictionary<string, List<long>>();
+        internal List<ManualResetEntry> ManualResets = new List<ManualResetEntry>();
+        internal string LatestReleaseVersion = "";
+        internal long ReleaseCheckedAtUnix;
         internal AppSettings Settings = new AppSettings();
     }
 
@@ -578,6 +600,73 @@ namespace CodexDock {
                         if (list.Count > 0) state.RateHistory[kv.Key] = list;
                     }
                 }
+
+                var recMap = Json.Map(root, "credit_records");
+                if (recMap != null) {
+                    foreach (var kv in recMap) {
+                        var arr = Json.Array(recMap, kv.Key);
+                        if (arr == null) continue;
+                        var list = new List<ResetCreditRecord>();
+                        foreach (var elem in arr) {
+                            var rm = elem as Dictionary<string, object>;
+                            if (rm == null) continue;
+                            var id = Json.String(rm, "id");
+                            if (String.IsNullOrEmpty(id)) continue;
+                            list.Add(new ResetCreditRecord {
+                                Id = id,
+                                GrantedAtUnix = Json.Long(rm, "granted_at") ?? 0,
+                                ExpiresAtUnix = Json.Long(rm, "expires_at") ?? 0,
+                                UsedAtUnix = Json.Long(rm, "used_at") ?? 0,
+                                Status = Json.String(rm, "status") ?? ""
+                            });
+                        }
+                        if (list.Count > 0) state.CreditRecords[kv.Key] = list;
+                    }
+                }
+
+                var crAtMap = Json.Map(root, "credit_fetched_at");
+                if (crAtMap != null) {
+                    foreach (var kv in crAtMap) {
+                        var v = Json.Long(crAtMap, kv.Key);
+                        if (v.HasValue && v.Value > 0) state.CreditFetchedAtUnix[kv.Key] = v.Value;
+                    }
+                }
+
+                var obsMap = Json.Map(root, "early_observations");
+                if (obsMap != null) {
+                    foreach (var kv in obsMap) {
+                        var arr = Json.Array(obsMap, kv.Key);
+                        if (arr == null) continue;
+                        var list = new List<long>();
+                        foreach (var elem in arr) {
+                            try {
+                                var ts = Convert.ToInt64(elem, CultureInfo.InvariantCulture);
+                                if (ts > 0) list.Add(ts);
+                            } catch {}
+                        }
+                        if (list.Count > 0) state.EarlyObservations[kv.Key] = list;
+                    }
+                }
+
+                var manArr = Json.Array(root, "manual_resets");
+                if (manArr != null) {
+                    foreach (var elem in manArr) {
+                        var mm = elem as Dictionary<string, object>;
+                        if (mm == null) continue;
+                        var acc = Json.String(mm, "account");
+                        var ts = Json.Long(mm, "ts") ?? 0;
+                        if (String.IsNullOrEmpty(acc) || ts <= 0) continue;
+                        state.ManualResets.Add(new ManualResetEntry {
+                            Id = Json.Long(mm, "id") ?? 0,
+                            AccountKey = acc,
+                            Kind = Json.Int(mm, "kind") ?? 0,
+                            TimestampUnix = ts
+                        });
+                    }
+                }
+
+                state.LatestReleaseVersion = Json.String(root, "latest_release") ?? "";
+                state.ReleaseCheckedAtUnix = Json.Long(root, "release_checked_at") ?? 0;
             } catch {
                 // Corrupt state file falls back cleanly to defaults.
             }
@@ -626,6 +715,44 @@ namespace CodexDock {
                     }).ToArray();
                 }
                 root["rate_history"] = histObj;
+
+                var recObj = new Dictionary<string, object>();
+                foreach (var kv in state.CreditRecords) {
+                    if (kv.Value == null || kv.Value.Count == 0) continue;
+                    recObj[kv.Key] = kv.Value.Select(r => {
+                        var m = new Dictionary<string, object>();
+                        m["id"] = r.Id ?? "";
+                        if (r.GrantedAtUnix > 0) m["granted_at"] = r.GrantedAtUnix;
+                        if (r.ExpiresAtUnix > 0) m["expires_at"] = r.ExpiresAtUnix;
+                        if (r.UsedAtUnix > 0) m["used_at"] = r.UsedAtUnix;
+                        if (!String.IsNullOrEmpty(r.Status)) m["status"] = r.Status;
+                        return m;
+                    }).ToArray();
+                }
+                root["credit_records"] = recObj;
+                root["credit_fetched_at"] = state.CreditFetchedAtUnix;
+
+                var obsObj = new Dictionary<string, object>();
+                foreach (var kv in state.EarlyObservations) {
+                    if (kv.Value == null || kv.Value.Count == 0) continue;
+                    obsObj[kv.Key] = kv.Value.ToArray();
+                }
+                root["early_observations"] = obsObj;
+
+                root["manual_resets"] = state.ManualResets.Select(e => {
+                    var m = new Dictionary<string, object>();
+                    m["id"] = e.Id;
+                    m["account"] = e.AccountKey ?? "";
+                    m["kind"] = e.Kind;
+                    m["ts"] = e.TimestampUnix;
+                    return m;
+                }).ToArray();
+
+                if (!String.IsNullOrEmpty(state.LatestReleaseVersion))
+                    root["latest_release"] = state.LatestReleaseVersion;
+                if (state.ReleaseCheckedAtUnix > 0)
+                    root["release_checked_at"] = state.ReleaseCheckedAtUnix;
+
                 AtomicWrite(StatePath, Encoding.UTF8.GetBytes(Json.Write(root)));
             } catch {
                 // Ignore non-critical state persistence error.
@@ -642,6 +769,9 @@ namespace CodexDock {
             m["auth_expired"] = q.AuthExpired;
             m["windows"] = q.Windows.Select(SerializeWindow).ToArray();
             m["extra_windows"] = q.ExtraWindows.Select(SerializeWindow).ToArray();
+            if (q.ResetCards.HasValue) {
+                m["cards"] = q.ResetCards.Value;
+            }
             if (q.Credits != null) {
                 var c = new Dictionary<string, object>();
                 c["has_credits"] = q.Credits.HasCredits;
@@ -688,6 +818,7 @@ namespace CodexDock {
                     if (wm != null) q.ExtraWindows.Add(DeserializeWindow(wm));
                 }
             }
+            q.ResetCards = Json.Int(m, "cards");
             var cm = Json.Map(m, "credits");
             if (cm != null) {
                 q.Credits = new CreditsInfo {

@@ -1,3 +1,4 @@
+import LocalAuthentication
 import UserNotifications
 import Cocoa
 import WebKit
@@ -37,18 +38,36 @@ struct Login {
     static func query(_ id:String)->J {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.youer1016.CodexDock",kSecAttrAccount as String:id]
     }
-    func save()throws {
-        let q=Self.query(id), data=[kSecValueData as String:try encode(raw)]
-        var code=SecItemUpdate(q as CFDictionary,data as CFDictionary)
-        if code==errSecItemNotFound { code=SecItemAdd(q.merging(data){$1} as CFDictionary,nil) }
-        guard code==0 else{throw Failure.keychain(code)}
+    // Only retain credentials in this process. Never persist them in preferences.
+    private static var authorized=[String:Login]()
+    static func forget(_ id:String){authorized.removeValue(forKey:id)}
+    static func accessQuery(_ id:String,interactive:Bool)->J {
+        var q=query(id)
+        if !interactive {
+            let context=LAContext()
+            context.interactionNotAllowed=true
+            q[kSecUseAuthenticationContext as String]=context
+        }
+        return q
     }
-    static func load(_ id:String)throws->Login {
-        var q=query(id), result:CFTypeRef?
+    func save(interactive:Bool=true)throws {
+        if let old=Self.authorized[id],NSDictionary(dictionary:old.raw).isEqual(to:raw){return}
+        let q=Self.accessQuery(id,interactive:interactive), data=[kSecValueData as String:try encode(raw)]
+        var code=SecItemUpdate(q as CFDictionary,data as CFDictionary)
+        if code==errSecItemNotFound { code=SecItemAdd(Self.query(id).merging(data){$1} as CFDictionary,nil) }
+        guard code==0 else{throw Failure.keychain(code)}
+        Self.authorized[id]=self
+    }
+    static func load(_ id:String,interactive:Bool=true)throws->Login {
+        if let saved=authorized[id]{return saved}
+        var q=accessQuery(id,interactive:interactive), result:CFTypeRef?
         q[kSecReturnData as String]=true
         let code=SecItemCopyMatching(q as CFDictionary,&result)
         guard let data=result as? Data else{throw Failure.keychain(code)}
-        return try Login(data)
+        let saved=try Login(data)
+        guard saved.id==id else{throw Failure.invalid}
+        authorized[id]=saved
+        return saved
     }
     func activate()throws {
         try fm.createDirectory(at:home,withIntermediateDirectories:true)
@@ -75,8 +94,8 @@ func exchange(_ fields:[String:String])async throws->J {
     r.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
     return try await fetch(r)
 }
-func usage(_ l:Login)async throws->J {
-    var r=URLRequest(url:URL(string:"https://chatgpt.com/backend-api/wham/usage")!)
+func usage(_ l:Login,details:Bool=false)async throws->J {
+    var r=URLRequest(url:URL(string:"https://chatgpt.com/backend-api/wham/"+(details ? "rate-limit-reset-credits":"usage"))!,timeoutInterval:details ? 6:30)
     r.setValue("Bearer "+(l.tokens["access_token"] as? String ?? ""),forHTTPHeaderField:"Authorization")
     r.setValue(l.account,forHTTPHeaderField:"ChatGPT-Account-Id")
     return try await fetch(r)
@@ -207,7 +226,31 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
         recording=false
         if panel.level == .normal && NSApp.modalWindow==nil {panel.orderOut(nil)}
     }
+    var checking=false
+    var failedCheck=false
+    var lastAttempt:TimeInterval=0
+    func checkRelease(_ manual:Bool=false){
+        guard !checking,!CommandLine.arguments.contains("--smoke-test") else{return}
+        let now=Date().timeIntervalSince1970
+        if !manual && (now-defaults.double(forKey:"checkedAt")<21600 || now-lastAttempt<1800){return}
+        lastAttempt=now
+        checking=true
+        failedCheck=false
+        if manual{send()}
+        Task{
+            defer{checking=false;send()}
+            do{
+                var req=URLRequest(url:URL(string:"https://api.github.com/repos/youer1016/CodexDock/releases/latest")!,timeoutInterval:15)
+                req.setValue("CodexDock-macOS",forHTTPHeaderField:"User-Agent")
+                let j=try await fetch(req)
+                guard let tag=j["tag_name"] as? String,tag.range(of:"^v?[0-9]+([.][0-9]+){1,3}$",options:.regularExpression) != nil else{throw Failure.invalid}
+                defaults.set(tag.trimmingCharacters(in:CharacterSet(charactersIn:"v")),forKey:"release")
+                defaults.set(now,forKey:"checkedAt")
+            }catch{failedCheck=true}
+        }
+    }
     func pulse(){
+        checkRelease()
         web.evaluateJavaScript("tick(); true"){_,_ in}
     }
     var wanted:CGFloat=400
@@ -234,15 +277,15 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
         send()
     }
     func send(_ msg:String=""){
-        let data:J=["switching":switching,"shortcut":defaults.string(forKey:"keyName") ?? "⌥⇧C","rows":rows,"prefs":prefs,"active":current?.id ?? "","busy":Array(busy),"msg":msg,"login":!state.isEmpty,"startup":SMAppService.mainApp.status == .enabled,"running":NSWorkspace.shared.runningApplications.contains{$0.bundleIdentifier=="com.openai.codex"}]
+        let data:J=["version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.3","latest":defaults.string(forKey:"release") ?? "","checking":checking,"failedCheck":failedCheck,"switching":switching,"shortcut":defaults.string(forKey:"keyName") ?? "⌥⇧C","rows":rows,"prefs":prefs,"active":current?.id ?? "","busy":Array(busy),"msg":msg,"login":!state.isEmpty,"startup":SMAppService.mainApp.status == .enabled,"running":NSWorkspace.shared.runningApplications.contains{$0.bundleIdentifier=="com.openai.codex"}]
         web.callAsyncJavaScript("render(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
     }
     func persist(){
         defaults.set(try? encode(["rows":rows]),forKey:"cache")
         send()
     }
-    func store(_ l:Login)throws{
-        try l.save()
+    func store(_ l:Login,interactive:Bool=true)throws{
+        try l.save(interactive:interactive)
         if !rows.contains(where:{$0["id"] as? String==l.id}){
             rows.append(["id":l.id,"email":l.email,"workspace":String(l.account.prefix(6))])
         }
@@ -286,7 +329,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             else if !switching {send("登录文件已被其他进程更改，请重新检查当前账号。")}
         }
     }
-    func refresh(_ id:String){
+    func refresh(_ id:String,interactive:Bool=true){
         guard !switching else{return}
         guard busy.insert(id).inserted else{return}
         send()
@@ -294,7 +337,9 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             defer{busy.remove(id);persist()}
             do{
                 let active=current
-                var l=try active?.id==id ? active! : Login.load(id)
+                var l:Login
+                if let active=active,active.id==id {l=active}
+                else {l=try Login.load(id,interactive:interactive)}
                 var result:J
                 do{result=try await usage(l)}
                 catch Failure.http(401){
@@ -309,15 +354,54 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
                         guard current?.tokens["refresh_token"] as? String==token else{throw Failure.changed}
                         try l.activate()
                     }
-                    try l.save()
+                    try l.save(interactive:interactive)
                     result=try await usage(l)
                 }
                 guard let i=index(id),let limits=result["rate_limit"] as? J else{throw Failure.invalid}
+                if let summary=result["rate_limit_reset_credits"] as? J,let count=summary["available_count"] as? Int{
+                    let changed=rows[i]["cards"] as? Int != count
+                    rows[i]["cards"]=count
+                    let now=Date().timeIntervalSince1970
+                    if changed || now-(rows[i]["cardsAt"] as? Double ?? 0)>3600 {
+                        Task{
+                            guard let detail=try? await usage(l,details:true),let cards=detail["credits"] as? [J],let idx=index(id) else{return}
+                            var records=rows[idx]["records"] as? [J] ?? []
+                            for card in cards {
+                                guard let key=card["id"] as? String else{continue}
+                                var record:J=["id":base(Data(SHA256.hash(data:Data(key.utf8))))]
+                                for field in ["granted_at","expires_at","redeemed_at","used_at","status"] {
+                                    if let v=card[field],v is String || v is NSNumber {record[field]=v}
+                                }
+                                records.removeAll{$0["id"] as? String==record["id"] as? String}
+                                records.append(record)
+                            }
+                            rows[idx]["records"]=Array(records.suffix(200))
+                            rows[idx]["cardsAt"]=now
+                            persist()
+                        }
+                    }
+                }else{rows[i]["cards"]=nil}
+                // Keep observed changes separate from confirmed grants and redemptions.
+                let observed=Date().timeIntervalSince1970
+                if let prior=rows[i]["limits"] as? J {
+                    let changed=["primary_window","secondary_window"].contains{key in
+                        guard let a=prior[key] as? J,let b=limits[key] as? J,
+                              let reset=a["reset_at"] as? Double,reset>observed+60,
+                              let before=a["used_percent"] as? Double,let after=b["used_percent"] as? Double else{return false}
+                        return before>=5 && after<=1 && a["limit_window_seconds"] as? Int == b["limit_window_seconds"] as? Int
+                    }
+                    if changed{
+                        let times=rows[i]["observations"] as? [Double] ?? []
+                        rows[i]["observations"]=Array((times+[observed]).suffix(60))
+                    }
+                }
                 rows[i]["plan"]=result["plan_type"]
                 rows[i]["limits"]=limits
                 rows[i]["time"]=Date().timeIntervalSince1970
                 rows[i]["error"]=nil
-                if current?.id==id {try l.save()}
+                if let latest=current,latest.id==id {try latest.save(interactive:interactive)}
+            }catch Failure.keychain(errSecInteractionNotAllowed){
+                if let i=index(id){rows[i]["error"]="🔒 ↻"}
             }catch{if let i=index(id){rows[i]["error"]=String(describing:error)}}
         }
     }
@@ -383,9 +467,10 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
                     }
                     return
                 }
-                if prefs["autosave"] as? Bool == true,let l=current{try store(l)}
+                checkRelease()
+                if prefs["autosave"] as? Bool == true,let l=current{try? store(l,interactive:false)}
                 send()
-                for row in rows {if let key=row["id"] as? String {refresh(key)}}
+                for row in rows {if let key=row["id"] as? String {refresh(key,interactive:false)}}
             case "save":
                 let l=try Login(Data(contentsOf:auth));try store(l);refresh(l.id)
             case "import":
@@ -394,6 +479,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             case "login":login()
             case "cancel":listener?.cancel();state="";send()
             case "callback":if !callback(id){throw Failure.invalid}
+            case "autoRefresh":if index(id) != nil{refresh(id,interactive:false)}
             case "refresh":if index(id) != nil{refresh(id)}
             case "switch":
                 Task{
@@ -408,6 +494,11 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
                 if let i=index(id),!busy.contains(id){
                     let code=SecItemDelete(Login.query(id) as CFDictionary)
                     guard code==0 || code==errSecItemNotFound else{throw Failure.keychain(code)}
+                    if let entries=prefs["entries"] as? [J]{
+                        prefs["entries"]=entries.filter{$0["account"] as? String != id}
+                        defaults.set(prefs,forKey:"prefs")
+                    }
+                    Login.forget(id)
                     rows.remove(at:i);persist()
                 }
             case "notify":
@@ -433,6 +524,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             case "hide":panel.orderOut(nil)
             case "folder":NSWorkspace.shared.open(home)
             case "github":NSWorkspace.shared.open(URL(string:"https://github.com/youer1016/CodexDock")!)
+            case "checkRelease":checkRelease(true)
             case "repo":NSWorkspace.shared.open(URL(string:"https://github.com/youer1016/CodexDock/releases")!)
             case "open":
                 guard let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.openai.codex") else{send("Codex.app ?");return}

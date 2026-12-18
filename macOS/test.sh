@@ -6,11 +6,35 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export CODEX_HOME="$tmp"
 build/CodexDock.app/Contents/MacOS/CodexDock --smoke-test
-sed '/^class Panel/,$d' main.swift > "$tmp/check.swift"
+sed -e '/^class Panel/,$d' -e 's/SecItemUpdate/fakeUpdate/g;s/SecItemCopyMatching/fakeRead/g;s/SecItemAdd/fakeAdd/g' main.swift > "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
+var reads=0,writes=0
+var fixture=Data()
+func fakeRead(_ q:CFDictionary,_ result:inout CFTypeRef?)->OSStatus{
+    reads+=1
+    result=fixture as NSData
+    return errSecSuccess
+}
+func fakeUpdate(_ q:CFDictionary,_ attrs:CFDictionary)->OSStatus{
+    writes+=1
+    return errSecSuccess
+}
+func fakeAdd(_ q:CFDictionary,_ result:UnsafeMutablePointer<CFTypeRef?>?)->OSStatus{fatalError()}
 umask(0o077)
 for account in ["A","B"] {
     let l=try Login(encode(["tokens":["access_token":"fake","account_id":account]]))
+    fixture=try encode(l.raw)
+    reads=0;writes=0
+    precondition((Login.accessQuery(l.id,interactive:false)[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed==true)
+    for _ in 0..<10 {let saved=try Login.load(l.id);try saved.save()}
+    precondition(reads==1 && writes==0)
+    var updated=l
+    updated.raw["last_refresh"]="new"
+    try updated.save();try updated.save()
+    precondition(writes==1)
+    Login.forget(l.id)
+    _=try Login.load(l.id)
+    precondition(reads==2)
     try l.activate()
     let saved=try Login(Data(contentsOf:auth))
     precondition(saved.id==l.id && saved.account==account)
