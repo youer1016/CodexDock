@@ -1422,7 +1422,7 @@ namespace CodexDock {
                 var w = quota.Windows[i];
                 string rateText = null;
                 if (burn != null) {
-                    rateText = (w.Kind == "primary" || w.WindowMinutes <= 360) ? burn.PrimarySummary : burn.SecondarySummary;
+                    rateText = Object.ReferenceEquals(w, quota.PrimaryWindow) ? burn.PrimarySummary : burn.SecondarySummary;
                 }
                 AddQuotaColumnCells(grid, i * 2, w, rateText);
             }
@@ -2117,7 +2117,7 @@ namespace CodexDock {
                     foreach (var w in item.Quota.Windows) {
                         if (w.ResetAtUnix <= 0) continue;
                         var dt = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(w.ResetAtUnix).ToLocalTime();
-                        var isWeekly = w.Kind == "secondary" || w.WindowMinutes > 360;
+                        var isWeekly = w.IsSecondaryWindow;
                         events.Add(new ResetEventItem {
                             Item = item,
                             Window = w,
