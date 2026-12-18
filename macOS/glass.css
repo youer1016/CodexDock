@@ -127,3 +127,68 @@ main.compact .heat-days{grid-template-rows:repeat(7,10px);row-gap:3px;font-size:
 main.compact .heat{grid-template-columns:repeat(12,10px);grid-template-rows:repeat(7,10px);row-gap:3px}
 main.compact .settings .row{min-height:30px;padding:3px 0}
 main.compact .settings>small{margin-top:6px}
+
+/* Keep related values together without hiding long localized labels. */
+small,.grow,.gantt-name span,.gantt-stat,.kpi-cell b,.dialog-head b,.chip{
+ white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;text-wrap:pretty
+}
+header{display:grid;grid-template-columns:34px minmax(0,1fr) repeat(4,26px);row-gap:2px}
+header .summary{display:flex;flex-wrap:wrap;gap:0 4px;margin-top:2px;font-size:10.5px;line-height:1.35;font-variant-numeric:tabular-nums}
+header .summary span{min-width:0}
+.quota-head{display:flex;align-items:baseline;gap:2px 4px;flex-wrap:wrap;font-size:11.5px}
+.quota-head span,.quota-head b{white-space:nowrap}
+.quota-head small{margin:0;font-size:9.5px;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap}
+.quota-head b{font-size:13px;margin-left:auto}
+.quota-head.wide small{order:3;flex-basis:100%;white-space:normal}
+section{align-items:flex-start}
+.quota-info{display:grid;gap:2px;line-height:1.35;font-size:10.5px;font-variant-numeric:tabular-nums}
+.quota-info span:empty{display:none}
+.gantt-name span,.gantt-stat{min-width:0;line-height:1.35}
+.chip{max-width:100%}
+.dialog{max-height:95%;overflow-y:auto}
+footer{gap:5px;padding-inline:12px}
+footer button{padding-inline:8px;flex:none}
+footer .info{width:16px;height:16px;padding:0;border-radius:50%;font:600 11px Georgia;color:var(--sub);border-color:currentColor;background:none;margin-right:3px}
+footer .info:hover{color:#1684fa}
+.update-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff453a;margin-left:4px;vertical-align:top}
+#hint{position:fixed;z-index:9;pointer-events:none;white-space:pre-line;overflow-wrap:anywhere;max-width:340px;background:var(--fg);color:var(--bg);border-radius:7px;padding:6px 9px;box-shadow:0 4px 15px #0002;font-size:11px;line-height:1.5}
+#hint:empty{display:none}
+.clock-svg g[data-tip]{cursor:help}
+.dialog select{display:block;width:100%;margin:9px 0;font:inherit}
+main.insights .box > .row:first-child{min-height:24px;margin:8px 0}
+.calendar-head{gap:7px;flex-wrap:wrap}
+.calendar-head b,.card-count{white-space:nowrap}
+.calendar-head .log-reset{padding:0 6px;height:22px;font-size:11px}
+.card-count{font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums}
+.calendar-nav{display:flex;align-items:center;margin-left:auto}
+.calendar-nav .arrow{width:20px;min-width:20px}
+footer .info{width:13px;height:13px;font-size:9px;opacity:.7;cursor:help;margin:0 2px 0 0}
+footer .info:hover{opacity:1}
+#hint.help-tip{width:258px;background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:11px 13px;border-radius:12px;line-height:1.55;font-size:11.5px;box-shadow:0 4px 18px #0002}
+.age{cursor:help;white-space:nowrap}
+.reset-fields{margin-top:14px;color-scheme:light}
+.dark .reset-fields{color-scheme:dark}
+.reset-fields label{display:block;font-size:11px;font-weight:500;color:var(--sub);margin-top:12px}
+.picker{display:block;position:relative}
+.reset-fields select,.reset-fields input{display:block;appearance:none;width:100%;height:34px;margin:5px 0 0;border:1px solid var(--line);border-radius:9px;background:var(--btn);box-shadow:0 1px 3px #00000009;color:var(--fg);font:12px -apple-system;padding:0 10px;cursor:pointer}
+.reset-fields select{padding-right:30px}
+.picker:after,.picker:before{content:'';width:5px;height:5px;position:absolute;right:12px;border:solid var(--sub);border-width:1.5px 1.5px 0 0;transform:rotate(-45deg);top:10px;pointer-events:none}
+.picker:after{transform:rotate(135deg);top:17px}
+.reset-fields :is(select,input):focus{outline:3px solid #0a84ff35;border-color:#0a84ff}
+.reset-fields .actions{margin-top:18px}
+.reset-fields .primary{background:#087cf5!important;color:white;border:0}
+#hint.help-tip strong{font-size:12px;font-weight:650}
+.calendar-nav .today-icon{width:26px;min-width:26px;color:var(--fg);background:transparent;border:0;box-shadow:none}
+.calendar-nav .today-icon:hover{background:var(--hover)}
+.stamp{display:flex;align-items:center;justify-content:center;margin-top:5px;background:var(--btn);border:1px solid var(--line);border-radius:9px;font-variant-numeric:tabular-nums}
+.stamp:focus-within{box-shadow:0 0 0 3px #0a84ff35;border-color:#0a84ff}
+.stamp #dayButton,.stamp #clockTime{width:auto;min-height:32px;height:32px;padding:0 6px;margin:0;border:0;box-shadow:none;background:none;font:500 13px -apple-system;font-variant-numeric:tabular-nums;text-align:center;outline:none}
+.stamp #clockTime{width:54px;cursor:text}
+.stamp #dayButton:hover,.stamp #dayButton[aria-expanded=true]{color:#0a84ff}
+#dayPicker{width:min(100%,264px);margin:8px auto 0;padding:8px;background:var(--btn);border:1px solid var(--line);border-radius:12px;text-align:center}
+#dayPicker .row{display:flex;margin:0 0 5px;align-items:center}
+#dayPicker button{padding:0;min-height:25px;border:0;background:none;font-size:12px}
+.day-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;align-items:center}
+.day-grid span{color:var(--sub);font-size:10px}
+#dayPicker button:hover{background:var(--hover)}
+#dayPicker .selected{background:#087cf5!important;color:white}
