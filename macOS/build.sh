@@ -42,7 +42,7 @@ if [[ -f "$dir/bridging.modulemap" ]] && grep -q SwiftBridging "$dir/module.modu
 fi
 mkdir -p build
 for arch in arm64 x86_64; do
- swiftc "${extra[@]}" -target "$arch-apple-macos13.0" main.swift -o "build/CodexDock-$arch"
+ swiftc ${extra[@]+"${extra[@]}"} -target "$arch-apple-macos13.0" main.swift -o "build/CodexDock-$arch"
 done
 lipo -create build/CodexDock-arm64 build/CodexDock-x86_64 -output "$app/Contents/MacOS/CodexDock"
 codesign --force -s - "$app"
