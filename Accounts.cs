@@ -171,6 +171,18 @@ namespace CodexDock {
             get { return Math.Min(100.0, Math.Max(0.0, 100.0 - UsedPercent)); }
         }
 
+        // The slot a window arrived in does not always match its length: an
+        // account can report only a weekly window, in the primary slot.
+        // Classify by length when it is known, and fall back to the slot
+        // only when the response carries no window duration.
+        internal bool IsPrimaryWindow {
+            get { return WindowMinutes > 0 ? WindowMinutes <= 360 : Kind == "primary"; }
+        }
+
+        internal bool IsSecondaryWindow {
+            get { return WindowMinutes > 0 ? WindowMinutes > 360 : Kind == "secondary"; }
+        }
+
         internal string FormatShortCountdown() {
             return L10n.FormatResetCountdown(ResetAtUnix);
         }
@@ -229,16 +241,19 @@ namespace CodexDock {
 
         internal QuotaWindow PrimaryWindow {
             get {
-                return Windows.FirstOrDefault(w => w.Kind == "primary") ??
-                       Windows.FirstOrDefault(w => w.WindowMinutes > 0 && w.WindowMinutes <= 360) ??
-                       Windows.FirstOrDefault();
+                var primary = Windows.FirstOrDefault(w => w.Kind == "primary" && w.IsPrimaryWindow) ??
+                              Windows.FirstOrDefault(w => w.IsPrimaryWindow);
+                if (primary != null) return primary;
+                // Keep the old catch-all for a lone window of unknown length,
+                // but never let it claim a window already shown as weekly.
+                return SecondaryWindow == null ? Windows.FirstOrDefault() : null;
             }
         }
 
         internal QuotaWindow SecondaryWindow {
             get {
-                return Windows.FirstOrDefault(w => w.Kind == "secondary") ??
-                       Windows.FirstOrDefault(w => w.WindowMinutes > 360);
+                return Windows.FirstOrDefault(w => w.Kind == "secondary" && w.IsSecondaryWindow) ??
+                       Windows.FirstOrDefault(w => w.IsSecondaryWindow);
             }
         }
 
