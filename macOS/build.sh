@@ -24,8 +24,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>com.youer1016.CodexDock</string>
 <key>CFBundleExecutable</key><string>CodexDock</string>
 <key>CFBundleName</key><string>CodexDock</string>
-<key>CFBundleVersion</key><string>10</string>
-<key>CFBundleShortVersionString</key><string>1.3.7</string>
+<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>1.3.8</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSUIElement</key><true/>
@@ -42,7 +42,7 @@ if [[ -f "$dir/bridging.modulemap" ]] && grep -q SwiftBridging "$dir/module.modu
 fi
 mkdir -p build
 for arch in arm64 x86_64; do
- swiftc ${extra[@]+"${extra[@]}"} -target "$arch-apple-macos13.0" main.swift -o "build/CodexDock-$arch"
+ swiftc ${extra[@]+"${extra[@]}"} -target "$arch-apple-macos13.0" Desktop.swift main.swift -o "build/CodexDock-$arch"
 done
 lipo -create build/CodexDock-arm64 build/CodexDock-x86_64 -output "$app/Contents/MacOS/CodexDock"
 codesign --force -s - "$app"

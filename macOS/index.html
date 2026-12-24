@@ -197,14 +197,20 @@ function render(d){
  }
  data=d;p={lang:-1,theme:0,used:false,interval:3,autosave:false,restart:true,alerts:false,recover:true,threshold:15,...d.prefs}
  draw()
- if(q(".dialog")?.textContent==="…"&&!d.switching)modal();if(d.msg)modal(dlgHead('CodexDock')+'<p>'+esc(d.msg)+'</p><div class=actions>'+btn('OK','modal()','primary')+'</div>')
+ if(d.switching)modal('<div id="switch-progress">'+esc(d.stage||'…')+'</div>')
+ else if(q('#switch-progress')||q(".dialog")?.textContent==="…")modal()
+ if(d.msg)modal(dlgHead('CodexDock')+'<p>'+esc(d.msg)+'</p><div class=actions>'+btn('OK','modal()','primary')+'</div>')
 }
 function fit(){
  let m=q('main'),maxH=screen.availHeight-14
  m.style.flex='none'
- for(let row of m.querySelectorAll('.quota-head')){
-   row.classList.remove('wide')
-   if(row.offsetHeight>22)row.classList.add('wide')
+ // Measure each account as a pair so either percentage can reach 100%.
+ for(const pair of m.querySelectorAll('article section')){
+   const heads=[...pair.querySelectorAll('.quota-head')]
+   pair.classList.remove('tight','stacked')
+   const wraps=()=>heads.some(h=>h.offsetHeight>22)
+   if(wraps())pair.classList.add('tight')
+   if(wraps())pair.classList.add('stacked')
  }
  m.style.height='auto'
  m.classList.toggle('insights',tab===1)

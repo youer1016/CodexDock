@@ -16,7 +16,12 @@
 
 ---
 
-## v1.3.7 更新亮点
+## v1.3.8 更新亮点
+
+- **双端免手动退出一键秒切与通知品牌焕新**：
+  - **Windows**：自动识别并安全退出商店版 `OpenAI.Codex` 主程序及后台子进程、原子切换 `auth.json` 后自动重开客户端；并显式注册 `AppUserModelID` 修复系统通知左上角旧图标缓存。
+  - **macOS**：支持隐藏窗口后二次请求退出、实时显示切换进度与强制退出确认、校验客户端启动完成（`macOS/Desktop.swift`）。
+- **额度进度条与多语言对齐加固**：5h / 每周两栏成对自适应紧排与换行，确保 `100%` 与多语言长文案下进度条严格对齐。
 
 - **重置卡明细、`＋ 补记` 弹窗与提前恢复追踪**：
   - 自动接入 `/backend-api/wham/rate-limit-reset-credits` 接口显示可用重置卡数量及发放/使用/到期明细，并将系统未确认原因的提前额度恢复单独标注为「观测到提前恢复 · 原因待确认」。
@@ -65,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
 ### macOS 版（macOS 13+，Apple Silicon / Intel 通用）
-可从 [Releases 页面](https://github.com/youer1016/CodexDock/releases) 下载 `CodexDock-1.3.7.pkg` 安装包，或在仓库根目录编译构建（详情见 [`macOS/README.md`](macOS/README.md)）：
+可从 [Releases 页面](https://github.com/youer1016/CodexDock/releases) 下载 `CodexDock-1.3.8.pkg` 安装包，或在仓库根目录编译构建（详情见 [`macOS/README.md`](macOS/README.md)）：
 
 ```bash
 chmod +x macOS/build.sh macOS/package.sh macOS/test.sh

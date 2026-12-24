@@ -259,7 +259,7 @@ namespace CodexDock {
     }
 
     internal static class AppMeta {
-        internal const string Version = "1.3.7";
+        internal const string Version = "1.3.8";
         internal const string DefaultRepoUrl = "https://github.com/youer1016/CodexDock";
     }
 

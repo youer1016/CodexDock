@@ -16,7 +16,12 @@ Built natively for both **Windows** (`.NET Framework 4.x / WPF + WinForms`, sing
 
 ---
 
-## What's New in v1.3.7
+## What's New in v1.3.8
+
+- **Seamless Client Exit & Relaunch Across Both Platforms**:
+  - **Windows**: Automatically closes all packaged `OpenAI.Codex` desktop/helper processes (`CloseMainWindow` + clean helper termination), swaps `auth.json`, and relaunches Codex Desktop without requiring manual exit; refreshed tray notification `AppUserModelID` branding (`brand_logo_06.png`) so Windows 11 notifications show the new logo cleanly.
+  - **macOS**: Retries exit when Codex hides its window, surfaces switch progress inline, supports forced-quit confirmation when needed, and verifies relaunch (`macOS/Desktop.swift`).
+- **Quota Bar & Layout Alignment**: Pairwise aligned 5h/weekly quota bars and tight/stacked responsive formatting across `100%` values and all 5 languages.
 
 - **Reset Credits, Early Recovery Tracking & Manual Reset Logging**:
   - Reads live `/backend-api/wham/rate-limit-reset-credits` counts and event history (`granted`, `used`, `expires`), plus separate detection of unconfirmed early quota recoveries.
@@ -65,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
 ### macOS (macOS 13+, Apple Silicon & Intel)
-Install via `CodexDock-1.3.7.pkg` from [Releases](https://github.com/youer1016/CodexDock/releases) (Universal binary), or build/package locally with Xcode Command Line Tools + Python 3 (see [`macOS/README.md`](macOS/README.md)):
+Install via `CodexDock-1.3.8.pkg` from [Releases](https://github.com/youer1016/CodexDock/releases) (Universal binary), or build/package locally with Xcode Command Line Tools + Python 3 (see [`macOS/README.md`](macOS/README.md)):
 
 ```bash
 chmod +x macOS/build.sh macOS/package.sh macOS/test.sh

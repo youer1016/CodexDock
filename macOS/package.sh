@@ -11,5 +11,5 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/root"
 ditto "$app" "$stage/root/CodexDock.app"
 pkgbuild --analyze --root "$stage/root" "$stage/components.plist"
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/components.plist"
+plutil -replace 0.BundleIsRelocatable -bool NO "$stage/components.plist"
 pkgbuild --root "$stage/root" --component-plist "$stage/components.plist" --install-location /Applications --identifier com.youer1016.CodexDock.pkg --version "$version" "build/CodexDock-$version.pkg"

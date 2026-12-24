@@ -139,8 +139,14 @@ header .summary span{min-width:0}
 .quota-head span,.quota-head b{white-space:nowrap}
 .quota-head small{margin:0;font-size:9.5px;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap}
 .quota-head b{font-size:13px;margin-left:auto}
-.quota-head.wide small{order:3;flex-basis:100%;white-space:normal}
-section{align-items:flex-start}
+section.tight .quota-head{column-gap:2px;font-size:11px}
+section.tight .quota-head small{letter-spacing:-.12px}
+section.stacked .quota-head small{order:3;flex-basis:100%;white-space:normal}
+article section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));row-gap:0;align-items:start}
+article section>.grow{display:contents}
+article section .quota-head{grid-row:1}
+article section .track{grid-row:2}
+article section .quota-info{grid-row:3}
 .quota-info{display:grid;gap:2px;line-height:1.35;font-size:10.5px;font-variant-numeric:tabular-nums}
 .quota-info span:empty{display:none}
 .gantt-name span,.gantt-stat{min-width:0;line-height:1.35}
