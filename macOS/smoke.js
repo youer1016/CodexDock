@@ -43,6 +43,15 @@
  go(0)
  if(q('header .summary').textContent!=='当前 demo-user7 · 5h 92% · 每周 39%'||q('header .summary').offsetHeight>20)throw Error('summary '+q('header').innerText)
  if(q('.quota-head').offsetHeight>22||!q('.quota-head small').textContent.includes('重置'))throw Error('reset layout '+q('.quota-head').innerText)
+ for(const lang of [0,1,2,3,4])for(const used of [false,true])for(const left of [[100,42],[42,100],[100,100],[0,42],[42,0]]){
+   const {primary_window:first,secondary_window:second}=rows[0].limits
+   first.used_percent=100-left[0];second.used_percent=100-left[1]
+   first.reset_at=now()+17880;second.reset_at=now()+252000
+   render({rows,active:'0',busy:[],prefs:{lang,used}})
+   const [a,b]=document.querySelectorAll('article:first-of-type .track')
+   if(a.getBoundingClientRect().top!==b.getBoundingClientRect().top)throw Error('unaligned '+[lang,used,left])
+   for(const head of document.querySelectorAll('.quota-head'))if(head.scrollWidth>head.clientWidth+1)throw Error('quota overflow')
+ }
  rows[0].alias='Long Account Name · Research Workspace'
  rows[0].email='long-address-for-testing-1234567890@privaterelay.appleid.com'
  for(let lang=0;lang<5;lang++){

@@ -202,9 +202,13 @@ function render(d){
 function fit(){
  let m=q('main'),maxH=screen.availHeight-14
  m.style.flex='none'
- for(let row of m.querySelectorAll('.quota-head')){
-   row.classList.remove('wide')
-   if(row.offsetHeight>22)row.classList.add('wide')
+ // Measure each account as a pair so either percentage can reach 100%.
+ for(const pair of m.querySelectorAll('article section')){
+   const heads=[...pair.querySelectorAll('.quota-head')]
+   pair.classList.remove('tight','stacked')
+   const wraps=()=>heads.some(h=>h.offsetHeight>22)
+   if(wraps())pair.classList.add('tight')
+   if(wraps())pair.classList.add('stacked')
  }
  m.style.height='auto'
  m.classList.toggle('insights',tab===1)
