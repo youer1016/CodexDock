@@ -277,7 +277,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
         send()
     }
     func send(_ msg:String=""){
-        let data:J=["version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.3","latest":defaults.string(forKey:"release") ?? "","checking":checking,"failedCheck":failedCheck,"switching":switching,"shortcut":defaults.string(forKey:"keyName") ?? "⌥⇧C","rows":rows,"prefs":prefs,"active":current?.id ?? "","busy":Array(busy),"msg":msg,"login":!state.isEmpty,"startup":SMAppService.mainApp.status == .enabled,"running":NSWorkspace.shared.runningApplications.contains{$0.bundleIdentifier=="com.openai.codex"}]
+        let data:J=["version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.3","latest":defaults.string(forKey:"release") ?? "","checking":checking,"failedCheck":failedCheck,"switching":switching,"shortcut":defaults.string(forKey:"keyName") ?? "⌥⇧C","rows":rows,"prefs":prefs,"active":current?.id ?? "","busy":Array(busy),"msg":msg,"login":!state.isEmpty,"startup":SMAppService.mainApp.status == .enabled,"running":!desktop.running.isEmpty]
         web.callAsyncJavaScript("render(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
     }
     func persist(){
@@ -291,36 +291,36 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
         }
         persist()
     }
+    let desktop=Desktop(identifier:"com.openai.codex")
     var switching=false
     func switchAccount(_ id:String)async throws{
         guard !switching,index(id) != nil else{return}
         switching=true
+        send()
         defer{switching=false;send()}
         let original=current?.id
         for _ in 0..<150 {
             if !busy.contains(id) && !busy.contains(original ?? "") {break}
             try await Task.sleep(nanoseconds:200000000)
         }
-        guard !busy.contains(id),!busy.contains(original ?? ""),current?.id==original else{throw Failure.changed}
+        guard !busy.contains(id),!busy.contains(original ?? "") else{throw DesktopError.busy}
+        guard current?.id==original else{throw Failure.changed}
         let target=try Login.load(id)
         guard target.id==id else{throw Failure.invalid}
-        let running=NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").first
-        var reopen:URL?
-        if prefs["restart"] as? Bool != false,let host=running {
-            guard let url=host.bundleURL,host.terminate() else{throw Failure.changed}
-            for _ in 0..<150 {
-                if host.isTerminated {break}
-                try await Task.sleep(nanoseconds:200000000)
-            }
-            guard host.isTerminated else{throw Failure.changed}
-            reopen=url
-        }
-        defer{if let url=reopen{NSWorkspace.shared.open(url)}}
-        guard current?.id==original else{throw Failure.changed}
+        // Resolve Keychain permissions while the original client is still open.
         let previous=try fm.fileExists(atPath:auth.path) ? Data(contentsOf:auth) : nil
-        if let bytes=previous{try store(Login(bytes))}
-        guard (try? Data(contentsOf:auth))==previous else{throw Failure.changed}
-        try target.activate()
+        if let bytes=previous {try store(Login(bytes))}
+        let change = {
+            guard self.current?.id==original else{throw Failure.changed}
+            let latest=try fm.fileExists(atPath:auth.path) ? Data(contentsOf:auth) : nil
+            if let bytes=latest,latest != previous {try self.store(Login(bytes))}
+            guard (try? Data(contentsOf:auth))==latest else{throw Failure.changed}
+            try target.activate()
+            guard self.current?.id==id else{throw Failure.changed}
+        }
+        if prefs["restart"] as? Bool != false {
+            try await desktop.restart(changing:change)
+        } else {try change()}
         guard current?.id==id else{throw Failure.changed}
         send()
         Task{
@@ -484,8 +484,15 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             case "switch":
                 Task{
                     do{try await switchAccount(id)}
-                    catch Failure.changed {send("切换未完成。请确认 Codex 已退出，登录文件未被其他程序修改。")}
-                    catch{send(String(describing:error))}
+                    catch let e as DesktopError {
+                        if !panel.isVisible {toggle()}
+                        send(e.rawValue)
+                    }
+                    catch {
+                        if !panel.isVisible {toggle()}
+                        if case Failure.changed = error {send("切换期间登录文件发生变化，请核对当前账号。")}
+                        else {send(String(describing:error))}
+                    }
                 }
             case "height":
                 if let h=Double(id),h.isFinite {wanted=max(280,ceil(h));if panel.isVisible{position()}}
@@ -527,8 +534,11 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             case "checkRelease":checkRelease(true)
             case "repo":NSWorkspace.shared.open(URL(string:"https://github.com/youer1016/CodexDock/releases")!)
             case "open":
-                guard let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.openai.codex") else{send("Codex.app ?");return}
-                NSWorkspace.shared.open(url)
+                guard let url=desktop.location else{send(DesktopError.missing.rawValue);return}
+                Task {
+                    do {try await desktop.launch(url);send()}
+                    catch {send(DesktopError.launch.rawValue)}
+                }
             case "quit":NSApp.terminate(nil)
             default:break
             }
