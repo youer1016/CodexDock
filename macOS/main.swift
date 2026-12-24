@@ -224,7 +224,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
     }
     func applicationDidResignActive(_ n:Notification){
         recording=false
-        if panel.level == .normal && NSApp.modalWindow==nil {panel.orderOut(nil)}
+        if !switching && panel.level == .normal && NSApp.modalWindow==nil {panel.orderOut(nil)}
     }
     var checking=false
     var failedCheck=false
@@ -277,7 +277,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
         send()
     }
     func send(_ msg:String=""){
-        let data:J=["version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.3","latest":defaults.string(forKey:"release") ?? "","checking":checking,"failedCheck":failedCheck,"switching":switching,"shortcut":defaults.string(forKey:"keyName") ?? "⌥⇧C","rows":rows,"prefs":prefs,"active":current?.id ?? "","busy":Array(busy),"msg":msg,"login":!state.isEmpty,"startup":SMAppService.mainApp.status == .enabled,"running":!desktop.running.isEmpty]
+        let data:J=["stage":stage,"version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.3","latest":defaults.string(forKey:"release") ?? "","checking":checking,"failedCheck":failedCheck,"switching":switching,"shortcut":defaults.string(forKey:"keyName") ?? "⌥⇧C","rows":rows,"prefs":prefs,"active":current?.id ?? "","busy":Array(busy),"msg":msg,"login":!state.isEmpty,"startup":SMAppService.mainApp.status == .enabled,"running":!desktop.running.isEmpty]
         web.callAsyncJavaScript("render(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
     }
     func persist(){
@@ -293,11 +293,29 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
     }
     let desktop=Desktop(identifier:"com.openai.codex")
     var switching=false
+    var stage=""
+    func progress(_ text:String){
+        stage=text
+        NSLog("CodexDock switch: %@",text)
+        send()
+    }
+    func confirmForce() -> Bool {
+        NSApp.activate(ignoringOtherApps:true)
+        let alert=NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText="客户端仍在运行"
+        alert.informativeText="正常退出未完成。强制退出可能丢失未保存的工作，并中断正在执行的任务。取消将保留当前账号。"
+        alert.addButton(withTitle:"取消切换")
+        alert.addButton(withTitle:"强制退出并切换")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
     func switchAccount(_ id:String)async throws{
         guard !switching,index(id) != nil else{return}
         switching=true
-        send()
-        defer{switching=false;send()}
+        let level=panel.level
+        panel.level = .floating
+        progress("正在等待额度刷新完成…")
+        defer{switching=false;panel.level=level;stage="";send()}
         let original=current?.id
         for _ in 0..<150 {
             if !busy.contains(id) && !busy.contains(original ?? "") {break}
@@ -305,6 +323,7 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
         }
         guard !busy.contains(id),!busy.contains(original ?? "") else{throw DesktopError.busy}
         guard current?.id==original else{throw Failure.changed}
+        progress("正在检查钥匙串授权…")
         let target=try Login.load(id)
         guard target.id==id else{throw Failure.invalid}
         // Resolve Keychain permissions while the original client is still open.
@@ -319,10 +338,11 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             guard self.current?.id==id else{throw Failure.changed}
         }
         if prefs["restart"] as? Bool != false {
-            try await desktop.restart(changing:change)
+            try await desktop.restart(progress:progress,allowForce:confirmForce,changing:change)
         } else {try change()}
         guard current?.id==id else{throw Failure.changed}
-        send()
+        progress("已确认登录文件切换完成")
+        try? await Task.sleep(nanoseconds:800_000_000)
         Task{
             try? await Task.sleep(nanoseconds:4000000000)
             if current?.id==id {refresh(id)}
@@ -484,6 +504,11 @@ class Panel:NSWindow {override var canBecomeKey:Bool{true}}
             case "switch":
                 Task{
                     do{try await switchAccount(id)}
+                    catch Failure.keychain(let code) {
+                        if !panel.isVisible {toggle()}
+                        let reason=SecCopyErrorMessageString(code,nil) as String? ?? String(code)
+                        send("钥匙串访问失败，未完成切换。"+reason)
+                    }
                     catch let e as DesktopError {
                         if !panel.isVisible {toggle()}
                         send(e.rawValue)

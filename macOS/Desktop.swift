@@ -48,25 +48,49 @@ struct Desktop {
         throw DesktopError.launch
     }
 
-    func restart(changing login: () throws -> Void) async throws {
+    func restart(progress: (String) -> Void = { _ in },
+                 allowForce: () -> Bool = { false },
+                 changing login: () throws -> Void) async throws {
         let hosts = running
         guard let url = hosts.first?.bundleURL ?? location else { throw DesktopError.missing }
         let old = Set(hosts.map { $0.processIdentifier })
-        for host in hosts where !host.isTerminated {
-            guard host.terminate() || host.isTerminated else { throw DesktopError.refused }
+        // A client can close its window and keep its original process alive.
+        func survivors() -> [NSRunningApplication] {
+            hosts.filter { !$0.isTerminated && NSRunningApplication(processIdentifier:$0.processIdentifier)?.bundleIdentifier == identifier }
         }
-        for _ in 0..<150 {
-            if hosts.allSatisfy({ $0.isTerminated }) { break }
-            try await Task.sleep(nanoseconds: 200_000_000)
+        if !hosts.isEmpty {
+            progress("正在退出客户端…")
+            for attempt in 0..<2 {
+                let pending=survivors()
+                if pending.isEmpty { break }
+                if attempt==1 {progress("客户端仍在运行，正在再次请求退出…")}
+                for host in pending { _=host.terminate() }
+                for _ in 0..<25 {
+                    if survivors().isEmpty {break}
+                    try await Task.sleep(nanoseconds:200_000_000)
+                }
+            }
+            if !survivors().isEmpty {
+                guard allowForce() else{throw DesktopError.timeout}
+                for host in survivors() {
+                    guard host.forceTerminate() || host.isTerminated else{throw DesktopError.refused}
+                }
+            }
+            for _ in 0..<40 {
+                if survivors().isEmpty && running.isEmpty {break}
+                try await Task.sleep(nanoseconds:150_000_000)
+            }
+            guard survivors().isEmpty else{throw DesktopError.timeout}
         }
-        guard hosts.allSatisfy({ $0.isTerminated }) else { throw DesktopError.timeout }
         guard running.isEmpty else { throw DesktopError.reopened }
+        progress("正在写入并核对登录文件…")
         do {
             try login()
         } catch {
             if !hosts.isEmpty { try await launch(url, excluding: old) }
             throw error
         }
+        progress("正在重新打开客户端…")
         do { try await launch(url, excluding: old) }
         catch { throw DesktopError.switched }
     }

@@ -16,9 +16,24 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 cat > "$tmp/Mock.m" <<'OBJC'
 #import <Cocoa/Cocoa.h>
+@interface MockDelegate : NSObject <NSApplicationDelegate>
+@end
+@implementation MockDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    static int attempts=0;
+    if (++attempts==1) {
+        [sender hide:nil];
+        return NSTerminateCancel;
+    }
+    return NSTerminateNow;
+}
+@end
 int main(){
     @autoreleasepool {
         [NSApplication sharedApplication];
+        static MockDelegate *delegate;
+        delegate=[MockDelegate new];
+        NSApp.delegate=delegate;
         NSString *dir = NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
         NSString *marker = [dir stringByAppendingPathComponent:@"account"];
         NSData *data = [NSData dataWithContentsOfFile:marker];
@@ -42,14 +57,16 @@ Task { @MainActor in
         try Data("A".utf8).write(to:file)
         try await desktop.launch(url)
         guard let first=desktop.running.first else{throw DesktopError.missing}
-        try await desktop.restart {
+        var stages=[String]()
+        try await desktop.restart(progress:{stages.append($0)}) {
             precondition(first.isTerminated)
             try Data("B".utf8).write(to:file)
         }
         let actual=try String(contentsOf:dir.appendingPathComponent("observed"),encoding:.utf8)
         guard let second=desktop.running.first, second.processIdentifier != first.processIdentifier,actual=="B" else{throw DesktopError.launch}
-        print("Restart PASS",first.processIdentifier,second.processIdentifier,actual)
-        second.terminate()
+        precondition(stages.count==4)
+        print("Retry after window hidden PASS",first.processIdentifier,second.processIdentifier,actual)
+        second.forceTerminate()
         exit(0)
     }catch{
         desktop.running.forEach{_=$0.terminate()}
