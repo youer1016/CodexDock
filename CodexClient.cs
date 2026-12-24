@@ -258,39 +258,81 @@ namespace CodexDock {
             get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); }
         }
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private static string TryGetProcessPath(Process process) {
+            if (process == null) return null;
+            try {
+                var h = OpenProcess(0x1000u, false, process.Id);
+                if (h != IntPtr.Zero) {
+                    try {
+                        var sb = new StringBuilder(1024);
+                        var cap = sb.Capacity;
+                        if (QueryFullProcessImageName(h, 0, sb, ref cap))
+                            return sb.ToString();
+                    } finally {
+                        CloseHandle(h);
+                    }
+                }
+            } catch {}
+            try { return process.MainModule.FileName; }
+            catch { return null; }
+        }
+
         internal static Process[] Running() {
             int sessionId;
-            using (var self = Process.GetCurrentProcess()) sessionId = self.SessionId;
+            int selfId;
+            using (var self = Process.GetCurrentProcess()) {
+                sessionId = self.SessionId;
+                selfId = self.Id;
+            }
             var running = new List<Process>();
             foreach (var name in new[] { "codex", "codex-app-server", "ChatGPT" }) {
                 foreach (var process in Process.GetProcessesByName(name)) {
                     try {
-                        if (!process.HasExited && process.SessionId == sessionId &&
-                            (name != "ChatGPT" || IsCodexPackage(process.MainModule.FileName))) {
-                            running.Add(process);
+                        if (process.Id == selfId || process.HasExited || process.SessionId != sessionId) {
+                            process.Dispose();
                             continue;
                         }
-                    } catch (System.ComponentModel.Win32Exception) {
-                        if (name == "ChatGPT") {
-                            running.Add(process);
+                        var path = TryGetProcessPath(process);
+                        if (name == "ChatGPT" && !IsCodexPackage(path)) {
+                            process.Dispose();
                             continue;
                         }
-                    } catch (InvalidOperationException) {}
-                    process.Dispose();
+                        running.Add(process);
+                    } catch {
+                        process.Dispose();
+                    }
                 }
             }
             return running.ToArray();
         }
 
-        internal static bool IsDesktopRunning() {
-            var processes = Running();
-            try {
-                foreach (var p in processes) {
-                    try {
-                        if (IsCodexPackage(p.MainModule.FileName)) return true;
-                    } catch {}
+        internal static Process[] RunningDesktop() {
+            var all = Running();
+            var desktop = new List<Process>();
+            foreach (var p in all) {
+                var path = TryGetProcessPath(p);
+                if (IsCodexPackage(path)) {
+                    desktop.Add(p);
+                } else {
+                    p.Dispose();
                 }
-                return false;
+            }
+            return desktop.ToArray();
+        }
+
+        internal static bool IsDesktopRunning() {
+            var processes = RunningDesktop();
+            try {
+                return processes.Length > 0;
             } finally {
                 foreach (var p in processes) p.Dispose();
             }
@@ -298,11 +340,11 @@ namespace CodexDock {
 
         private static bool IsCodexPackage(string path) {
             return !String.IsNullOrEmpty(path) &&
-                path.IndexOf(@"\WindowsApps\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0;
+                path.IndexOf(@"\WindowsApps\OpenAI.Codex", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        internal static void EnsureIdle() {
-            var processes = Running();
+        internal static void EnsureDesktopIdle() {
+            var processes = RunningDesktop();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var process in processes) {
                 try { names.Add(process.ProcessName); } catch {}
@@ -310,35 +352,68 @@ namespace CodexDock {
             }
             if (processes.Length != 0) {
                 var detail = names.Count > 0 ? "（检测到进程: " + String.Join(", ", names.ToArray()) + "）" : "";
-                throw new UserError("Codex 仍在运行" + detail + "。请先关闭 Codex 桌面版、CLI 或 IDE 中的 Codex 会话后再切换。");
+                throw new UserError("Codex 桌面版仍在运行" + detail + "，正在重试退出。");
             }
         }
 
+        internal static void EnsureIdle() {
+            EnsureDesktopIdle();
+        }
+
         internal static bool CloseDesktop() {
-            var processes = Running();
+            var processes = RunningDesktop();
+            if (processes.Length == 0) return false;
+
             var closing = new List<Process>();
             try {
                 foreach (var process in processes) {
-                    string executable;
-                    try { executable = process.MainModule.FileName; }
-                    catch (System.ComponentModel.Win32Exception) { continue; }
-                    catch (InvalidOperationException) { continue; }
-                    if (!IsCodexPackage(executable) ||
-                        Path.GetFileName(Path.GetDirectoryName(executable)).Equals("resources", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (process.MainWindowHandle != IntPtr.Zero && process.CloseMainWindow()) closing.Add(process);
+                    var exe = TryGetProcessPath(process);
+                    if (!String.IsNullOrEmpty(exe) &&
+                        Path.GetFileName(Path.GetDirectoryName(exe)).Equals("resources", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    try {
+                        if (process.MainWindowHandle != IntPtr.Zero && process.CloseMainWindow())
+                            closing.Add(process);
+                    } catch {}
                 }
+
+                // Wait briefly for graceful Electron shutdown so state flushes cleanly.
                 var timer = Stopwatch.StartNew();
-                foreach (var process in closing)
-                    process.WaitForExit(Math.Max(0, 7000 - (int)timer.ElapsedMilliseconds));
-                for (var attempt = 0; closing.Count != 0 && attempt < 12; attempt++) {
-                    try { EnsureIdle(); return true; }
-                    catch (UserError) { Thread.Sleep(150); }
+                foreach (var process in closing) {
+                    try {
+                        var rem = Math.Max(0, 2500 - (int)timer.ElapsedMilliseconds);
+                        if (rem > 0) process.WaitForExit(rem);
+                    } catch {}
                 }
-                EnsureIdle();
-                return closing.Count > 0;
             } finally {
                 foreach (var process in processes) process.Dispose();
             }
+
+            // Force-close remaining packaged Codex host / tray / bundled helper processes (like macOS terminate).
+            var lingering = RunningDesktop();
+            try {
+                foreach (var p in lingering) {
+                    try {
+                        if (!p.HasExited) {
+                            p.Kill();
+                            p.WaitForExit(2000);
+                        }
+                    } catch {}
+                }
+            } finally {
+                foreach (var p in lingering) p.Dispose();
+            }
+
+            for (var attempt = 0; attempt < 12; attempt++) {
+                var left = RunningDesktop();
+                var count = left.Length;
+                foreach (var p in left) p.Dispose();
+                if (count == 0) return true;
+                Thread.Sleep(150);
+            }
+
+            EnsureDesktopIdle();
+            return true;
         }
 
         [ComImport, Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -14,18 +14,23 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
 namespace CodexDock {
     internal static class Program {
         private const string MutexName = @"Local\CodexDock.Windows.Tray";
         private const string ShowEventName = @"Local\CodexDock.Windows.ShowEvent";
+        internal const string AppUserModelId = "com.youer1016.CodexDock";
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        private static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
 
         [STAThread]
         private static void Main(string[] args) {
@@ -52,6 +57,7 @@ namespace CodexDock {
 
                 WinForms.Application.EnableVisualStyles();
                 WinForms.Application.SetCompatibleTextRenderingDefault(false);
+                EnsureNotificationBranding();
 
                 var home = Environment.GetEnvironmentVariable("CODEX_HOME");
                 if (String.IsNullOrWhiteSpace(home))
@@ -81,6 +87,89 @@ namespace CodexDock {
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(Path.Combine(dir, "last_error.txt"), kind + ": " + (ex == null ? "null" : ex.ToString()));
             } catch {}
+        }
+
+        private static void EnsureNotificationBranding() {
+            try {
+                SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
+            } catch {}
+
+            try {
+                var appDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexDock");
+                Directory.CreateDirectory(appDir);
+                var iconPngPath = Path.Combine(appDir, "brand_logo_06.png");
+                byte[] pngBytes = ExtractEmbeddedLogoPng();
+                if (pngBytes != null && pngBytes.Length > 0) {
+                    var writeNeeded = !File.Exists(iconPngPath);
+                    if (!writeNeeded) {
+                        var existing = File.ReadAllBytes(iconPngPath);
+                        if (existing.Length != pngBytes.Length || !existing.SequenceEqual(pngBytes)) writeNeeded = true;
+                    }
+                    if (writeNeeded) File.WriteAllBytes(iconPngPath, pngBytes);
+                }
+
+                // Register explicit AUMID branding for Windows 10/11 notification header logo & app name
+                using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + AppUserModelId)) {
+                    if (key != null) {
+                        key.SetValue("DisplayName", "CodexDock", RegistryValueKind.String);
+                        key.SetValue("IconUri", iconPngPath, RegistryValueKind.String);
+                        key.SetValue("IconBackgroundColor", "0", RegistryValueKind.String);
+                    }
+                }
+                using (var nKey = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + AppUserModelId)) {
+                    if (nKey != null) {
+                        nKey.SetValue("ShowInActionCenter", 1, RegistryValueKind.DWord);
+                        nKey.SetValue("IconUri", iconPngPath, RegistryValueKind.String);
+                    }
+                }
+
+                // Refresh any stale Explorer NotifyIconGeneratedAumid_* entries that cached the old icon
+                using (var aumids = Registry.CurrentUser.OpenSubKey(@"Software\Classes\AppUserModelId", true)) {
+                    if (aumids != null) {
+                        foreach (var subName in aumids.GetSubKeyNames()) {
+                            if (!subName.StartsWith("NotifyIconGeneratedAumid_", StringComparison.OrdinalIgnoreCase)) continue;
+                            using (var sub = aumids.OpenSubKey(subName, true)) {
+                                if (sub == null) continue;
+                                var disp = sub.GetValue("DisplayName") as string;
+                                if (String.IsNullOrEmpty(disp)) continue;
+                                if (disp.IndexOf("CodexDock", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                    disp.IndexOf("CodexSwitch", StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+                                var cachedUri = sub.GetValue("IconUri") as string;
+                                if (pngBytes != null && !String.IsNullOrEmpty(cachedUri) && File.Exists(cachedUri)) {
+                                    try { File.WriteAllBytes(cachedUri, pngBytes); } catch {}
+                                }
+                                sub.SetValue("DisplayName", "CodexDock", RegistryValueKind.String);
+                                sub.SetValue("IconUri", iconPngPath, RegistryValueKind.String);
+                                sub.SetValue("IconBackgroundColor", "0", RegistryValueKind.String);
+
+                                using (var ns = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + subName, true)) {
+                                    if (ns != null) ns.SetValue("IconUri", iconPngPath, RegistryValueKind.String);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        private static byte[] ExtractEmbeddedLogoPng() {
+            try {
+                using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("AppIcon.ico")) {
+                    if (stream == null) return null;
+                    var dec = new IconBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    var best = dec.Frames.OrderByDescending(f => f.PixelWidth).FirstOrDefault();
+                    if (best == null) return null;
+                    var enc = new PngBitmapEncoder();
+                    enc.Frames.Add(BitmapFrame.Create(best));
+                    using (var ms = new MemoryStream()) {
+                        enc.Save(ms);
+                        return ms.ToArray();
+                    }
+                }
+            } catch {
+                return null;
+            }
         }
     }
 
@@ -747,12 +836,14 @@ namespace CodexDock {
 
             string alias;
             state.Aliases.TryGetValue(target.Key, out alias);
-            var targetName = !String.IsNullOrWhiteSpace(alias) ? alias + " (" + target.Email + ")" : target.Label;
-            var body = state.Settings.AutoRestartDesktop && CodexClient.IsDesktopRunning()
-                ? "确认切换到 " + targetName + "？\n\n程序将关闭当前运行的 Codex 桌面窗口、切换本地登录凭据，并在完成后自动重新打开 Codex。"
-                : "确认切换到 " + targetName + "？\n\n切换前请确保没有正在执行的 Codex CLI 或 IDE 会话。";
+            var shortTarget = !String.IsNullOrWhiteSpace(alias) ? alias : target.Email.Split('@')[0];
+            var running = CodexClient.IsDesktopRunning();
+            var hint = running
+                ? L10n.T(state.Settings.AutoRestartDesktop ? "switch_hint_restart" : "switch_hint_manual")
+                : "";
+            var body = String.IsNullOrEmpty(hint) ? target.Email : (target.Email + "\n\n" + hint);
 
-            window.ShowConfirm("切换 Codex 账号", body, "立即切换", false, () => ExecuteSwitch(target, current));
+            window.ShowConfirm(shortTarget, body, L10n.T("btn_switch"), false, () => ExecuteSwitch(target, current));
         }
 
         private async void ExecuteSwitch(Account target, Account expectedCurrent) {
@@ -767,21 +858,24 @@ namespace CodexDock {
                     var shouldReopen = false;
                     if (state.Settings.AutoRestartDesktop) {
                         shouldReopen = CodexClient.CloseDesktop();
+                        store.Switch(target, expectedCurrent, CodexClient.EnsureDesktopIdle, () => {
+                            if (shouldReopen) CodexClient.OpenDesktop();
+                        });
+                    } else {
+                        store.Switch(target, expectedCurrent, () => {}, () => {});
                     }
-                    store.Switch(target, expectedCurrent, CodexClient.EnsureIdle, () => {
-                        if (shouldReopen) CodexClient.OpenDesktop();
-                    });
                 });
                 desktopRunning = CodexClient.IsDesktopRunning();
                 statusMessage = "已切换到 " + target.Email;
                 statusIsError = false;
                 if (!window.IsVisible)
-                    notifyIcon.ShowBalloonTip(3000, AppTitle, statusMessage, WinForms.ToolTipIcon.Info);
+                    ShowBalloon("已切换账号", statusMessage, WinForms.ToolTipIcon.Info);
+                var ignored = RefreshOneAsync(target);
             } catch (Exception err) {
                 statusMessage = ErrorMessage(err);
                 statusIsError = true;
                 if (!window.IsVisible)
-                    notifyIcon.ShowBalloonTip(4000, AppTitle, statusMessage, WinForms.ToolTipIcon.Warning);
+                    ShowBalloon("切换未完成", statusMessage, WinForms.ToolTipIcon.Warning);
             } finally {
                 operationBusy = false;
                 RefreshUi();

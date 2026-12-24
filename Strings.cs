@@ -252,7 +252,9 @@ namespace CodexDock {
                 { "time_invalid", "请输入 00:00 – 23:59 格式的时间" },
                 { "lbl_win_ver", "CodexDock · Windows {0}" },
                 { "upd_short_new", "↑ v{0}" },
-                { "upd_ver_btn", "v{0} ↗" }
+                { "upd_ver_btn", "v{0} ↗" },
+                { "switch_hint_restart", "将自动关闭并重新打开 Codex 桌面端，如有未保存会话请先保存。" },
+                { "switch_hint_manual", "切换后如需生效，请重新打开或重启 Codex。" }
             };
 
             all["zh-TW"] = new Dictionary<string, string> {
@@ -408,7 +410,9 @@ namespace CodexDock {
                 { "time_invalid", "請輸入 00:00 – 23:59 格式的時間" },
                 { "lbl_win_ver", "CodexDock · Windows {0}" },
                 { "upd_short_new", "↑ v{0}" },
-                { "upd_ver_btn", "v{0} ↗" }
+                { "upd_ver_btn", "v{0} ↗" },
+                { "switch_hint_restart", "將自動關閉並重新開啟 Codex 桌面版，請先儲存進行中的工作。" },
+                { "switch_hint_manual", "切換後請視需要手動重啟 Codex。" }
             };
 
             all["en"] = new Dictionary<string, string> {
@@ -564,7 +568,9 @@ namespace CodexDock {
                 { "time_invalid", "Use 00:00 – 23:59" },
                 { "lbl_win_ver", "CodexDock · Windows {0}" },
                 { "upd_short_new", "↑ v{0}" },
-                { "upd_ver_btn", "v{0} ↗" }
+                { "upd_ver_btn", "v{0} ↗" },
+                { "switch_hint_restart", "Codex Desktop will close and reopen automatically. Save active work first." },
+                { "switch_hint_manual", "Restart Codex manually after switching if needed." }
             };
 
             all["ja"] = new Dictionary<string, string> {
@@ -720,7 +726,9 @@ namespace CodexDock {
                 { "time_invalid", "00:00 – 23:59 の形式で入力" },
                 { "lbl_win_ver", "CodexDock · Windows {0}" },
                 { "upd_short_new", "↑ v{0}" },
-                { "upd_ver_btn", "v{0} ↗" }
+                { "upd_ver_btn", "v{0} ↗" },
+                { "switch_hint_restart", "Codex を自動的に再起動します。進行中の作業を保存してください。" },
+                { "switch_hint_manual", "切替後に必要に応じて Codex を再起動してください。" }
             };
 
             all["ko"] = new Dictionary<string, string> {
@@ -876,7 +884,9 @@ namespace CodexDock {
                 { "time_invalid", "00:00 – 23:59 형식으로 입력" },
                 { "lbl_win_ver", "CodexDock · Windows {0}" },
                 { "upd_short_new", "↑ v{0}" },
-                { "upd_ver_btn", "v{0} ↗" }
+                { "upd_ver_btn", "v{0} ↗" },
+                { "switch_hint_restart", "Codex를 자동으로 닫았다가 다시 엽니다. 진행 중인 작업을 먼저 저장하세요." },
+                { "switch_hint_manual", "전환 후 필요하면 Codex를 다시 시작하세요." }
             };
 
             return all;
